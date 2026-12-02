@@ -173,10 +173,33 @@
       scrollWheelZoom: true,
     });
 
-    window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap contributors",
-    }).addTo(mapa);
+    const capaMapa = window.L.tileLayer(
+      "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+      {
+        subdomains: "abcd",
+        maxZoom: 20,
+        attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+      }
+    );
+    const capaSatelite = window.L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        maxZoom: 19,
+        attribution: "Tiles &copy; Esri",
+      }
+    );
+
+    capaMapa.addTo(mapa);
+    window.L.control
+      .layers(
+        {
+          Mapa: capaMapa,
+          Satélite: capaSatelite,
+        },
+        null,
+        { position: "topright" }
+      )
+      .addTo(mapa);
 
     // Geocerca de la instalación si tiene coordenadas configuradas
     const inst = datos.instalacion || {};
