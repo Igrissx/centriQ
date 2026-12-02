@@ -8,7 +8,7 @@
  *   para preservar el aislamiento multi-empresa (datos de dominio viven en IndexedDB).
  */
 
-const VERSION_CACHE = "centriq-pwa-shell-v7";
+const VERSION_CACHE = "centriq-pwa-shell-v8";
 
 const RECURSOS_SHELL = [
   "/pwa/",
@@ -16,7 +16,7 @@ const RECURSOS_SHELL = [
   "/pwa/manifest.json",
   "/estaticos/pwa/manifest.json",
   "/estaticos/CentriQ-Brand-Kit/04-tokens/centriq-tokens.css",
-  "/estaticos/css/pwa_guardia.css",
+  "/estaticos/css/pwa_guardia.css?v=8",
   "/estaticos/CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg",
   "/estaticos/CentriQ-Brand-Kit/02-web/favicon.svg",
   "/estaticos/CentriQ-Brand-Kit/02-web/favicon.ico",
@@ -28,11 +28,11 @@ const RECURSOS_SHELL = [
   "/estaticos/CentriQ-Brand-Kit/02-web/maskable-icon-192x192.png",
   "/estaticos/CentriQ-Brand-Kit/02-web/maskable-icon-512x512.png",
   "/estaticos/CentriQ-Brand-Kit/03-app/app-icon-master.svg",
-  "/estaticos/js/pwa/base_datos_local.js",
-  "/estaticos/js/pwa/lector_qr.js",
-  "/estaticos/js/pwa/camara_evidencia.js",
-  "/estaticos/js/pwa/sincronizador.js",
-  "/estaticos/js/pwa/aplicacion.js",
+  "/estaticos/js/pwa/base_datos_local.js?v=8",
+  "/estaticos/js/pwa/lector_qr.js?v=8",
+  "/estaticos/js/pwa/camara_evidencia.js?v=8",
+  "/estaticos/js/pwa/sincronizador.js?v=8",
+  "/estaticos/js/pwa/aplicacion.js?v=8",
   "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js",
 ];
 

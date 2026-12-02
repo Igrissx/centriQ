@@ -13,7 +13,7 @@ import {
   marcarPendienteRechazado,
   obtenerOGenerarDispositivoId,
   obtenerPrecarga,
-} from "./base_datos_local.js";
+} from "./base_datos_local.js?v=8";
 
 export const URL_PRECARGA = "/api/v1/movil/precarga/";
 export const URL_SINCRONIZAR = "/api/v1/movil/sincronizar/";

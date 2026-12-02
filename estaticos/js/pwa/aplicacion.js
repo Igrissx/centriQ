@@ -22,18 +22,18 @@ import {
   listarPendientes,
   obtenerRondaActiva,
   obtenerUltimaEmpresaActiva,
-} from "./base_datos_local.js";
-import { comprimirFotoEvidencia } from "./camara_evidencia.js";
+} from "./base_datos_local.js?v=8";
+import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=8";
 import {
   ControladorLectorQr,
   obtenerPosicionGps,
   validarQrOffline,
-} from "./lector_qr.js";
+} from "./lector_qr.js?v=8";
 import {
   iniciarObservadorRed,
   precargarDatosMovil,
   sincronizarPendientes,
-} from "./sincronizador.js";
+} from "./sincronizador.js?v=8";
 
 /** Estado central de la pantalla del guardia */
 const estadoApp = {
@@ -126,60 +126,65 @@ function actualizarCronometroUi() {
 }
 
 async function manejarIniciarRonda(instalacionForzada = null) {
-  if (!estadoApp.empresaId) {
-    mostrarNotificacion("Primero actualiza la precarga para iniciar una ronda.", "alerta");
-    return null;
-  }
-  const empresa = estadoApp.precarga?.empresa;
-  if (empresa && empresa.permite_operacion === false) {
-    mostrarNotificacion(`Operación bloqueada: contrato ${empresa.estado_contrato}.`, "error");
-    return null;
-  }
+  try {
+    if (!estadoApp.empresaId) {
+      mostrarNotificacion("Primero actualiza la precarga para iniciar una ronda.", "alerta");
+      return null;
+    }
+    const empresa = estadoApp.precarga?.empresa;
+    if (empresa && empresa.permite_operacion === false) {
+      mostrarNotificacion(`Operación bloqueada: contrato ${empresa.estado_contrato}.`, "error");
+      return null;
+    }
 
-  const turno = obtenerTurnoActivo();
-  const instalacion = instalacionForzada || obtenerInstalacionActiva();
-  if (!instalacion) {
-    mostrarNotificacion("No hay una instalación activa disponible para iniciar ronda.", "error");
-    return null;
-  }
+    const turno = obtenerTurnoActivo();
+    const instalacion = instalacionForzada || obtenerInstalacionActiva();
+    if (!instalacion) {
+      mostrarNotificacion("No hay una instalación activa disponible para iniciar ronda.", "error");
+      return null;
+    }
 
-  const ahoraIso = new Date().toISOString();
-  const puntosEsperados = Array.isArray(instalacion.puntos_control)
-    ? instalacion.puntos_control.length
-    : 0;
+    const ahoraIso = new Date().toISOString();
+    const puntosEsperados = Array.isArray(instalacion.puntos_control)
+      ? instalacion.puntos_control.length
+      : 0;
 
-  const nuevaRonda = {
-    uuid_cliente: generarUuidV4(),
-    instalacion_id: String(instalacion.id),
-    instalacion_nombre: instalacion.nombre,
-    turno_id: turno ? String(turno.id) : null,
-    iniciada_en_dispositivo: ahoraIso,
-    ultimo_marcaje_en: ahoraIso,
-    puntos_esperados: puntosEsperados,
-    marcajes_ronda: [],
-  };
-
-  estadoApp.rondaActiva = nuevaRonda;
-  await guardarRondaActiva(estadoApp.empresaId, nuevaRonda);
-  await encolarEjecucionRonda(
-    estadoApp.empresaId,
-    {
-      uuid_cliente: nuevaRonda.uuid_cliente,
-      instalacion_id: nuevaRonda.instalacion_id,
-      turno_id: nuevaRonda.turno_id,
-      estado: "EN_CURSO",
-      iniciada_en_dispositivo: nuevaRonda.iniciada_en_dispositivo,
+    const nuevaRonda = {
+      uuid_cliente: generarUuidV4(),
+      instalacion_id: String(instalacion.id),
+      instalacion_nombre: instalacion.nombre,
+      turno_id: turno ? String(turno.id) : null,
+      iniciada_en_dispositivo: ahoraIso,
+      ultimo_marcaje_en: ahoraIso,
       puntos_esperados: puntosEsperados,
-      puntos_marcados: 0,
-    },
-    { etiqueta: `Ronda iniciada · ${instalacion.nombre}` }
-  );
+      marcajes_ronda: [],
+    };
 
-  actualizarCronometroUi();
-  await renderizarVistaRonda();
-  await actualizarIndicadorRedYPendientes();
-  mostrarNotificacion(`Ronda iniciada en ${instalacion.nombre}. Cronómetro en marcha.`, "exito");
-  return nuevaRonda;
+    estadoApp.rondaActiva = nuevaRonda;
+    await guardarRondaActiva(estadoApp.empresaId, nuevaRonda);
+    await encolarEjecucionRonda(
+      estadoApp.empresaId,
+      {
+        uuid_cliente: nuevaRonda.uuid_cliente,
+        instalacion_id: nuevaRonda.instalacion_id,
+        turno_id: nuevaRonda.turno_id,
+        estado: "EN_CURSO",
+        iniciada_en_dispositivo: nuevaRonda.iniciada_en_dispositivo,
+        puntos_esperados: puntosEsperados,
+        puntos_marcados: 0,
+      },
+      { etiqueta: `Ronda iniciada · ${instalacion.nombre}` }
+    );
+
+    actualizarCronometroUi();
+    await renderizarVistaRonda();
+    await actualizarIndicadorRedYPendientes();
+    mostrarNotificacion(`Ronda iniciada en ${instalacion.nombre}. Cronómetro en marcha.`, "exito");
+    return nuevaRonda;
+  } catch (err) {
+    mostrarNotificacion(err?.message || "No se pudo iniciar la ronda.", "error");
+    return null;
+  }
 }
 
 async function manejarFinalizarRonda() {

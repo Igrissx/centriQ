@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
   <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
-  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=8">
 </head>
 <body
   data-empresa-id="{{ request.user.empresa_id|default:'' }}"
@@ -398,6 +398,6 @@
   <!-- Librería ligera html5-qrcode (cacheada por sw.js tras primera carga) -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <!-- Orquestador ES6 modular Offline-First -->
-  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}"></script>
+  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=8"></script>
 </body>
 </html>
