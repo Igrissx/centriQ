@@ -1,0 +1,223 @@
+"""Vistas API REST v1, Panel de Supervisión (HTMX) y PWA Offline-First de rondas."""
+from __future__ import annotations
+
+import ipaddress
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.shortcuts import render
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_GET
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from aplicaciones.contratos.servicios import RequiereContratoActivoMixin
+from aplicaciones.cuentas.models import Empresa, Usuario
+from aplicaciones.operaciones.models import Instalacion
+from aplicaciones.rondas.permisos import EsPersonalMovilAutorizado, ROLES_MOVILES_PERMITIDOS
+from aplicaciones.rondas.serializadores import PeticionSincronizarMovilSerializador
+from aplicaciones.rondas.servicios import (
+    construir_precarga_movil,
+    obtener_datos_reporte_empresa,
+    obtener_rondas_en_vivo,
+    procesar_lote_rondas,
+)
+
+ROLES_SUPERVISION = {
+    Usuario.Rol.ADMINISTRADOR_EMPRESA,
+    Usuario.Rol.SUPERVISOR,
+}
+
+
+def _extraer_ip_cliente(request: Request | HttpRequest) -> str | None:
+    candidatos: list[str] = []
+    reenviada = request.META.get("HTTP_X_FORWARDED_FOR")
+    if reenviada:
+        candidatos.append(reenviada.split(",")[0].strip())
+    remota = request.META.get("REMOTE_ADDR")
+    if remota:
+        candidatos.append(remota.strip())
+    for ip_str in candidatos:
+        try:
+            return str(ipaddress.ip_address(ip_str))
+        except ValueError:
+            continue
+    return None
+
+
+def _exigir_empresa_y_rol(request: HttpRequest, roles_permitidos: set[str]) -> Empresa:
+    """Valida aislamiento multi-empresa, empresa activa y rol permitido para vistas web."""
+    usuario = request.user
+    empresa = getattr(usuario, "empresa", None)
+    if (
+        not usuario.is_authenticated
+        or not usuario.is_active
+        or not getattr(usuario, "empresa_id", None)
+        or empresa is None
+        or not empresa.activa
+        or getattr(usuario, "rol", None) not in roles_permitidos
+    ):
+        raise PermissionDenied(
+            "Acceso denegado: no cuenta con empresa activa o rol autorizado."
+        )
+    return empresa
+
+
+# =============================================================================
+# 1. API REST v1 — PWA Móvil Offline-First
+# =============================================================================
+class PrecargaMovilVista(RequiereContratoActivoMixin, APIView):
+    """``GET /api/v1/movil/precarga/`` — Descarga turnos, instalaciones y hashes QR."""
+
+    permission_classes = [IsAuthenticated, EsPersonalMovilAutorizado]
+
+    def get(self, request: Request) -> Response:
+        try:
+            datos = construir_precarga_movil(request.user)  # type: ignore[arg-type]
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        return Response(datos, status=status.HTTP_200_OK)
+
+
+class SincronizarMovilVista(RequiereContratoActivoMixin, APIView):
+    """``POST /api/v1/movil/sincronizar/`` — Ingesta idempotente en lote desde la PWA."""
+
+    permission_classes = [IsAuthenticated, EsPersonalMovilAutorizado]
+
+    def post(self, request: Request) -> Response:
+        serializador = PeticionSincronizarMovilSerializador(data=request.data)
+        serializador.is_valid(raise_exception=True)
+        try:
+            resultado = procesar_lote_rondas(
+                usuario=request.user,  # type: ignore[arg-type]
+                datos_validados=serializador.validated_data,
+                direccion_ip=_extraer_ip_cliente(request),
+                agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        return Response(resultado, status=status.HTTP_200_OK)
+
+
+# =============================================================================
+# 2. Panel de Supervisión Web (HTMX, aislado por empresa)
+# =============================================================================
+@login_required
+@require_GET
+def panel_supervision_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /panel/`` — Tablero principal de supervisión en vivo aislado por empresa."""
+    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+
+    filtro_instalacion = request.GET.get("instalacion", "").strip()
+    filtro_guardia = request.GET.get("guardia", "").strip()
+    filtro_fecha = request.GET.get("fecha", "").strip()
+
+    instalaciones = list(
+        Instalacion.objects.por_empresa(empresa).filter(activa=True).order_by("nombre")
+    )
+    guardias = list(
+        Usuario.objects.por_empresa(empresa)
+        .filter(rol=Usuario.Rol.GUARDIA, is_active=True)
+        .order_by("first_name", "last_name", "username")
+    )
+    datos_vivo = obtener_rondas_en_vivo(
+        empresa,
+        instalacion_id=filtro_instalacion,
+        guardia_id=filtro_guardia,
+        fecha=filtro_fecha,
+    )
+
+    return render(
+        request,
+        "panel/supervision.html",
+        {
+            "empresa": empresa,
+            "instalaciones": instalaciones,
+            "guardias": guardias,
+            "filtro_instalacion": filtro_instalacion,
+            "filtro_guardia": filtro_guardia,
+            "filtro_fecha": filtro_fecha,
+            **datos_vivo,
+        },
+    )
+
+
+@login_required
+@require_GET
+def rondas_en_vivo_parcial_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /panel/rondas/vivo/`` — Parcial HTMX con filtros ``instalacion``, ``guardia`` y ``fecha``."""
+    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+
+    datos_vivo = obtener_rondas_en_vivo(
+        empresa,
+        instalacion_id=request.GET.get("instalacion", "").strip(),
+        guardia_id=request.GET.get("guardia", "").strip(),
+        fecha=request.GET.get("fecha", "").strip(),
+    )
+    return render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+
+
+@login_required
+@require_GET
+def reporte_empresa_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /panel/reporte/`` — Reporte imprimible de cumplimiento de rondas por empresa."""
+    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+
+    datos_reporte = obtener_datos_reporte_empresa(
+        empresa,
+        instalacion_id=request.GET.get("instalacion", "").strip(),
+        fecha_desde=request.GET.get("fecha_desde", "").strip(),
+        fecha_hasta=request.GET.get("fecha_hasta", "").strip(),
+    )
+    return render(request, "panel/reporte_empresa.html", datos_reporte)
+
+
+# =============================================================================
+# 3. PWA Guardia Offline-First (/pwa/, /pwa/manifest.json, /pwa/sw.js)
+# =============================================================================
+@login_required(login_url="/pwa/ingresar/")
+@require_GET
+@ensure_csrf_cookie
+def pwa_ronda_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /pwa/`` — Interfaz móvil Offline-First para guardias en terreno."""
+    empresa = _exigir_empresa_y_rol(request, ROLES_MOVILES_PERMITIDOS)
+    return render(
+        request,
+        "pwa/ronda.html",
+        {
+            "empresa": empresa,
+            "guardia": request.user,
+        },
+    )
+
+
+def _servir_archivo_pwa(nombre_archivo: str, content_type: str) -> HttpResponse:
+    """Sirve un archivo estático de ``estaticos/pwa/`` sin permitir traversal de rutas."""
+    directorio_pwa: Path = (Path(settings.BASE_DIR) / "estaticos" / "pwa").resolve()
+    ruta_objetivo = (directorio_pwa / nombre_archivo).resolve()
+    if ruta_objetivo.parent != directorio_pwa or not ruta_objetivo.is_file():
+        raise Http404(f"Archivo PWA no encontrado: {nombre_archivo}")
+    return FileResponse(ruta_objetivo.open("rb"), content_type=content_type)
+
+
+@require_GET
+def pwa_manifest_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /pwa/manifest.json`` — Manifiesto instalable de la PWA."""
+    respuesta = _servir_archivo_pwa("manifest.json", "application/manifest+json; charset=utf-8")
+    respuesta["Cache-Control"] = "no-cache"
+    return respuesta
+
+
+@require_GET
+def pwa_service_worker_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /pwa/sw.js`` — Service Worker servido con alcance ``/pwa/``."""
+    respuesta = _servir_archivo_pwa("sw.js", "application/javascript; charset=utf-8")
+    respuesta["Service-Worker-Allowed"] = "/pwa/"
+    respuesta["Cache-Control"] = "no-cache"
+    return respuesta

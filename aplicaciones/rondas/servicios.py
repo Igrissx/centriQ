@@ -1,0 +1,965 @@
+"""Servicios de precarga segura y sincronización idempotente Offline-First de CentriQ."""
+from __future__ import annotations
+
+import base64
+import binascii
+import io
+import logging
+import math
+import uuid
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from django.conf import settings
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.base import ContentFile
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch
+from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
+
+from aplicaciones.comun.seguridad_qr import validar_codigo_qr_firmado
+from aplicaciones.contratos.servicios import validar_contrato_operativo
+from aplicaciones.cuentas.models import AuditoriaAccion, Empresa, Usuario
+from aplicaciones.cuentas.servicios import registrar_auditoria
+from aplicaciones.operaciones.models import Instalacion, PuntoControl, Turno
+from aplicaciones.rondas.contratos_api import (
+    RespuestaPrecargaMovil,
+    RespuestaSincronizarMovil,
+    ResultadoItemSincronizado,
+)
+from aplicaciones.rondas.models import NovedadRonda, RegistroRonda
+
+logger = logging.getLogger(__name__)
+
+_MAPA_FORMATO_PILLOW = {
+    "image/jpeg": ("JPEG", ".jpg"),
+    "image/png": ("PNG", ".png"),
+    "image/webp": ("WEBP", ".webp"),
+}
+
+
+def _encolar_alerta_novedad_segura(novedad_id: str, empresa_id: str) -> None:
+    """Encola la alerta inmediata de novedad en Celery sin abortar si el broker no responde."""
+    from aplicaciones.notificaciones.tareas import despachar_alerta_novedad_inmediata
+
+    try:
+        despachar_alerta_novedad_inmediata.delay(novedad_id, empresa_id)
+    except Exception as exc:  # noqa: BLE001 - Fallback seguro ante broker Redis no disponible
+        logger.warning(
+            "No fue posible encolar alerta inmediata de novedad %s (empresa %s): %s",
+            novedad_id,
+            empresa_id,
+            exc,
+        )
+
+
+def calcular_distancia_haversine_metros(
+    lat1: float, lon1: float, lat2: float, lon2: float
+) -> float:
+    """Calcula la distancia geodésica en metros entre dos coordenadas WGS84."""
+    radio_tierra_m = 6_371_000.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_phi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+    )
+    return 2.0 * radio_tierra_m * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+
+
+def decodificar_y_sanitizar_evidencia(
+    evidencia_base64: str,
+    evidencia_mime: str,
+) -> ContentFile:
+    """Valida magic bytes con Pillow, elimina metadatos EXIF y re-codifica la imagen."""
+    datos_limpios = evidencia_base64.strip()
+    if "," in datos_limpios and datos_limpios.lower().startswith("data:"):
+        datos_limpios = datos_limpios.split(",", 1)[1]
+
+    try:
+        crudo = base64.b64decode(datos_limpios, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValidationError("La imagen en Base64 está malformada.") from exc
+
+    if len(crudo) > settings.CENTRIQ_MAX_BYTES_EVIDENCIA:
+        raise ValidationError("La evidencia fotográfica excede el tamaño máximo permitido.")
+
+    formato_esperado, extension = _MAPA_FORMATO_PILLOW.get(evidencia_mime, ("", ""))
+    if not formato_esperado:
+        raise ValidationError("Formato MIME de imagen no permitido.")
+
+    try:
+        with Image.open(io.BytesIO(crudo)) as img_verificacion:
+            img_verificacion.verify()
+
+        with Image.open(io.BytesIO(crudo)) as img:
+            if img.format != formato_esperado:
+                raise ValidationError("El contenido binario no coincide con el tipo MIME declarado.")
+            ancho, alto = img.size
+            if ancho <= 0 or alto <= 0 or (ancho * alto) > 16_000_000:
+                raise ValidationError("Las dimensiones de la imagen exceden el máximo permitido.")
+            salida = io.BytesIO()
+            if formato_esperado == "JPEG":
+                imagen_limpia = img.convert("RGB")
+            else:
+                modo_destino = "RGBA" if img.mode in {"RGBA", "LA", "PA"} else "RGB"
+                imagen_limpia = img.convert(modo_destino)
+            imagen_limpia.info.clear()
+            imagen_limpia.save(salida, format=formato_esperado, optimize=True)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValidationError("El archivo enviado no es una imagen válida.") from exc
+
+    return ContentFile(salida.getvalue(), name=f"{uuid.uuid4().hex}{extension}")
+
+
+def _auditar_anomalia_temporal(
+    *,
+    usuario: Usuario,
+    entidad: str,
+    uuid_cliente: uuid.UUID,
+    registrado_en_dispositivo: datetime,
+    ahora_servidor: datetime,
+    dispositivo_id: str,
+    direccion_ip: str | None,
+    agente_usuario: str,
+) -> None:
+    """Registra auditoría si el reloj del dispositivo presenta desfases sospechosos."""
+    delta = ahora_servidor - registrado_en_dispositivo
+    max_futuro = timedelta(minutes=settings.CENTRIQ_DESFASE_FUTURO_MAX_MINUTOS)
+    max_pasado = timedelta(hours=settings.CENTRIQ_DESFASE_PASADO_MAX_HORAS)
+
+    if delta < -max_futuro or delta > max_pasado:
+        registrar_auditoria(
+            accion="ANOMALIA_TEMPORAL_SINCRONIZACION",
+            entidad=entidad,
+            entidad_id=str(uuid_cliente),
+            empresa=usuario.empresa,
+            usuario=usuario,
+            resultado=AuditoriaAccion.Resultado.DENEGADO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle={
+                "dispositivo_id": dispositivo_id,
+                "registrado_en_dispositivo": registrado_en_dispositivo.isoformat(),
+                "sincronizado_en_servidor": ahora_servidor.isoformat(),
+                "desfase_segundos": int(delta.total_seconds()),
+            },
+        )
+
+
+def _evaluar_geocerca_y_atraso(
+    *,
+    punto: PuntoControl,
+    turno: Turno | None,
+    latitud: Decimal | None,
+    longitud: Decimal | None,
+    registrado_en_dispositivo: datetime,
+) -> str:
+    """Determina el estado operativo del marcaje cuando el QR HMAC es válido."""
+    instalacion = punto.instalacion
+    ref_lat = punto.latitud if punto.latitud is not None else instalacion.latitud_referencia
+    ref_lon = punto.longitud if punto.longitud is not None else instalacion.longitud_referencia
+
+    if (
+        latitud is not None
+        and longitud is not None
+        and ref_lat is not None
+        and ref_lon is not None
+    ):
+        distancia = calcular_distancia_haversine_metros(
+            float(latitud), float(longitud), float(ref_lat), float(ref_lon)
+        )
+        if distancia > float(instalacion.radio_geocerca_metros):
+            return RegistroRonda.EstadoValidacion.FUERA_GEOCERCA
+
+    if turno is not None:
+        tolerancia = timedelta(minutes=turno.tolerancia_atraso_minutos)
+        if registrado_en_dispositivo > turno.fin_programado + tolerancia:
+            return RegistroRonda.EstadoValidacion.ATRASADO
+
+    return RegistroRonda.EstadoValidacion.VALIDO
+
+
+def construir_precarga_movil(usuario: Usuario) -> RespuestaPrecargaMovil:
+    """Construye el paquete de precarga Offline-First aislado por empresa y sin exponer firmas HMAC."""
+    if not usuario.empresa_id:
+        raise PermissionDenied("El usuario autenticado no pertenece a ninguna empresa.")
+
+    empresa = usuario.empresa
+    contrato = validar_contrato_operativo(empresa)
+
+    turnos = list(
+        Turno.objects.por_empresa(empresa)
+        .filter(
+            guardia=usuario,
+            estado__in=[Turno.Estado.PROGRAMADO, Turno.Estado.EN_CURSO],
+        )
+        .select_related("instalacion")
+        .order_by("inicio_programado")
+    )
+
+    puntos_prefetch = Prefetch(
+        "puntos_control",
+        queryset=PuntoControl.objects.por_empresa(empresa)
+        .filter(activo=True)
+        .order_by("orden_secuencial", "nombre"),
+        to_attr="puntos_activos",
+    )
+    asignadas_ids = set(
+        usuario.instalaciones_asignadas.filter(empresa=empresa, activa=True).values_list(
+            "id", flat=True
+        )
+    )
+    if asignadas_ids:
+        ids_precarga = asignadas_ids | {t.instalacion_id for t in turnos}
+        instalaciones_qs = (
+            Instalacion.objects.por_empresa(empresa)
+            .filter(id__in=ids_precarga, activa=True)
+            .prefetch_related(puntos_prefetch)
+            .order_by("nombre")
+        )
+    else:
+        instalaciones_qs = (
+            Instalacion.objects.por_empresa(empresa)
+            .filter(activa=True)
+            .prefetch_related(puntos_prefetch)
+            .order_by("nombre")
+        )
+
+    instalaciones_payload = []
+    for inst in instalaciones_qs:
+        puntos_activos: list[PuntoControl] = getattr(inst, "puntos_activos", [])
+        puntos = [
+            {
+                "id": str(pto.id),
+                "codigo_interno": pto.codigo_interno,
+                "nombre": pto.nombre,
+                "ubicacion_detalle": pto.ubicacion_detalle,
+                "orden_secuencial": pto.orden_secuencial,
+                "latitud": float(pto.latitud) if pto.latitud is not None else None,
+                "longitud": float(pto.longitud) if pto.longitud is not None else None,
+                "requiere_foto": pto.requiere_foto,
+                "hash_qr_esperado": pto.hash_qr_esperado,
+            }
+            for pto in puntos_activos
+        ]
+        instalaciones_payload.append(
+            {
+                "id": str(inst.id),
+                "codigo": inst.codigo,
+                "nombre": inst.nombre,
+                "direccion": inst.direccion,
+                "latitud_referencia": (
+                    float(inst.latitud_referencia) if inst.latitud_referencia is not None else None
+                ),
+                "longitud_referencia": (
+                    float(inst.longitud_referencia) if inst.longitud_referencia is not None else None
+                ),
+                "radio_geocerca_metros": inst.radio_geocerca_metros,
+                "tolerancia_atraso_minutos": inst.tolerancia_atraso_minutos,
+                "frecuencia_ronda_minutos": inst.frecuencia_ronda_minutos,
+                "sin_rondas_desde": (
+                    inst.sin_rondas_desde.isoformat() if inst.sin_rondas_desde else None
+                ),
+                "sin_rondas_hasta": (
+                    inst.sin_rondas_hasta.isoformat() if inst.sin_rondas_hasta else None
+                ),
+                "puntos_control": puntos,
+            }
+        )
+
+    return RespuestaPrecargaMovil(
+        version_esquema="1.1",
+        generado_en=timezone.now().isoformat(),
+        empresa={
+            "id": str(empresa.id),
+            "nombre": str(empresa),
+            "zona_horaria": empresa.zona_horaria,
+            "estado_contrato": contrato.estado,  # type: ignore[typeddict-item]
+            "permite_operacion": contrato.permite_operacion,
+        },
+        guardia={
+            "id": str(usuario.id),
+            "usuario": usuario.username,
+            "nombre_completo": usuario.get_full_name().strip() or usuario.username,
+            "rol": usuario.rol,
+        },
+        turnos_activos=[
+            {
+                "id": str(t.id),
+                "instalacion_id": str(t.instalacion_id),
+                "inicio_programado": t.inicio_programado.isoformat(),
+                "fin_programado": t.fin_programado.isoformat(),
+                "intervalo_ronda_minutos": t.intervalo_ronda_minutos,
+                "tolerancia_atraso_minutos": t.tolerancia_atraso_minutos,
+                "estado": t.estado,  # type: ignore[typeddict-item]
+            }
+            for t in turnos
+        ],
+        instalaciones=instalaciones_payload,
+    )
+
+
+def sincronizar_lote_movil(
+    *,
+    usuario: Usuario,
+    datos_validados: dict[str, Any],
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> RespuestaSincronizarMovil:
+    """Procesa en lote marcajes QR y novedades offline con savepoint por ítem e idempotencia."""
+    if not usuario.empresa_id:
+        raise PermissionDenied("El usuario autenticado no pertenece a ninguna empresa.")
+
+    empresa = usuario.empresa
+    validar_contrato_operativo(empresa)
+
+    ahora_servidor = timezone.now()
+    dispositivo_id: str = datos_validados.get("dispositivo_id", "")
+    resultados_marcajes: list[ResultadoItemSincronizado] = []
+    resultados_novedades: list[ResultadoItemSincronizado] = []
+    marcajes_por_uuid: dict[str, RegistroRonda] = {}
+
+    resumen = {
+        "marcajes_creados": 0,
+        "marcajes_duplicados": 0,
+        "marcajes_rechazados": 0,
+        "novedades_creadas": 0,
+        "novedades_duplicadas": 0,
+        "novedades_rechazadas": 0,
+    }
+
+    estados_turno_vigente = [Turno.Estado.PROGRAMADO, Turno.Estado.EN_CURSO]
+
+    for item in datos_validados.get("marcajes", []):
+        uuid_cli: uuid.UUID = item["uuid_cliente"]
+        existente = (
+            RegistroRonda.objects.por_empresa(empresa)
+            .filter(uuid_cliente=uuid_cli)
+            .first()
+        )
+        if existente is not None:
+            if existente.guardia_id != usuario.id:
+                resumen["marcajes_rechazados"] += 1
+                resultados_marcajes.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": "El identificador de cliente ya pertenece a otro guardia.",
+                    }
+                )
+                continue
+            marcajes_por_uuid[str(uuid_cli)] = existente
+            resumen["marcajes_duplicados"] += 1
+            resultados_marcajes.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "DUPLICADO_IDEMPOTENTE",
+                    "id_servidor": str(existente.id),
+                    "estado_validacion": existente.estado_validacion,
+                    "motivo_rechazo": None,
+                }
+            )
+            continue
+
+        turno_id_item = item.get("turno_id")
+        turno: Turno | None = None
+        if turno_id_item is not None:
+            turno = (
+                Turno.objects.por_empresa(empresa)
+                .filter(
+                    id=turno_id_item,
+                    instalacion_id=item["instalacion_id"],
+                    instalacion__activa=True,
+                    guardia=usuario,
+                    estado__in=estados_turno_vigente,
+                )
+                .first()
+            )
+        punto = (
+            PuntoControl.objects.por_empresa(empresa)
+            .select_related("instalacion")
+            .filter(
+                id=item["punto_control_id"],
+                instalacion_id=item["instalacion_id"],
+                instalacion__activa=True,
+                activo=True,
+            )
+            .first()
+        )
+        if (turno_id_item is not None and turno is None) or not punto:
+            resumen["marcajes_rechazados"] += 1
+            registrar_auditoria(
+                accion="MARCAJE_RECHAZADO_NO_AUTORIZADO",
+                entidad="RegistroRonda",
+                entidad_id=str(uuid_cli),
+                empresa=empresa,
+                usuario=usuario,
+                resultado=AuditoriaAccion.Resultado.DENEGADO,
+                direccion_ip=direccion_ip,
+                agente_usuario=agente_usuario,
+                detalle={
+                    "dispositivo_id": dispositivo_id,
+                    "turno_id": str(turno_id_item) if turno_id_item is not None else None,
+                    "instalacion_id": str(item["instalacion_id"]),
+                    "punto_control_id": str(item["punto_control_id"]),
+                },
+            )
+            resultados_marcajes.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": "Turno, instalación activa o punto de control no autorizado.",
+                }
+            )
+            continue
+
+        archivo_foto: ContentFile | None = None
+        if item.get("evidencia_base64"):
+            try:
+                archivo_foto = decodificar_y_sanitizar_evidencia(
+                    item["evidencia_base64"], item["evidencia_mime"]
+                )
+            except ValidationError as exc:
+                resumen["marcajes_rechazados"] += 1
+                resultados_marcajes.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": exc.messages[0],
+                    }
+                )
+                continue
+        elif punto.requiere_foto:
+            resumen["marcajes_rechazados"] += 1
+            resultados_marcajes.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": "Este punto de control exige evidencia fotográfica.",
+                }
+            )
+            continue
+
+        _auditar_anomalia_temporal(
+            usuario=usuario,
+            entidad="RegistroRonda",
+            uuid_cliente=uuid_cli,
+            registrado_en_dispositivo=item["registrado_en_dispositivo"],
+            ahora_servidor=ahora_servidor,
+            dispositivo_id=dispositivo_id,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+        )
+
+        qr_valido, datos_qr, motivo_fallo_qr = validar_codigo_qr_firmado(
+            item["qr_escaneado"], empresa_esperada_id=empresa.id
+        )
+        coincide_qr = (
+            qr_valido
+            and datos_qr is not None
+            and datos_qr["punto_id"] == str(punto.id)
+            and datos_qr["instalacion_id"] == str(punto.instalacion_id)
+        )
+        if coincide_qr:
+            estado_validacion = _evaluar_geocerca_y_atraso(
+                punto=punto,
+                turno=turno,
+                latitud=item.get("latitud"),
+                longitud=item.get("longitud"),
+                registrado_en_dispositivo=item["registrado_en_dispositivo"],
+            )
+        else:
+            estado_validacion = RegistroRonda.EstadoValidacion.QR_INVALIDO
+            registrar_auditoria(
+                accion="QR_INVALIDO_DETECTADO",
+                entidad="RegistroRonda",
+                entidad_id=str(uuid_cli),
+                empresa=empresa,
+                usuario=usuario,
+                resultado=AuditoriaAccion.Resultado.DENEGADO,
+                direccion_ip=direccion_ip,
+                agente_usuario=agente_usuario,
+                detalle={
+                    "dispositivo_id": dispositivo_id,
+                    "motivo_fallo": motivo_fallo_qr or "PUNTO_O_INSTALACION_NO_COINCIDE",
+                    "punto_control_id": str(punto.id),
+                },
+            )
+
+        try:
+            with transaction.atomic():
+                registro = RegistroRonda.objects.create(
+                    empresa=empresa,
+                    uuid_cliente=uuid_cli,
+                    turno=turno,
+                    instalacion=punto.instalacion,
+                    punto_control=punto,
+                    guardia=usuario,
+                    qr_escaneado=item["qr_escaneado"],
+                    latitud=item.get("latitud"),
+                    longitud=item.get("longitud"),
+                    precision_gps_metros=item.get("precision_gps_metros"),
+                    capturado_sin_conexion=item.get("capturado_sin_conexion", True),
+                    estado_validacion=estado_validacion,
+                    observacion=item.get("observacion", ""),
+                    evidencia_fotografica=archivo_foto,
+                    registrado_en_dispositivo=item["registrado_en_dispositivo"],
+                    sincronizado_en_servidor=ahora_servidor,
+                )
+        except IntegrityError:
+            duplicado = (
+                RegistroRonda.objects.por_empresa(empresa)
+                .filter(uuid_cliente=uuid_cli, guardia=usuario)
+                .first()
+            )
+            if duplicado is not None:
+                marcajes_por_uuid[str(uuid_cli)] = duplicado
+                resumen["marcajes_duplicados"] += 1
+                resultados_marcajes.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "DUPLICADO_IDEMPOTENTE",
+                        "id_servidor": str(duplicado.id),
+                        "estado_validacion": duplicado.estado_validacion,
+                        "motivo_rechazo": None,
+                    }
+                )
+            else:
+                resumen["marcajes_rechazados"] += 1
+                resultados_marcajes.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": "Conflicto de identificador de cliente.",
+                    }
+                )
+            continue
+
+        marcajes_por_uuid[str(uuid_cli)] = registro
+        resumen["marcajes_creados"] += 1
+        resultados_marcajes.append(
+            {
+                "uuid_cliente": str(uuid_cli),
+                "estado": "CREADO",
+                "id_servidor": str(registro.id),
+                "estado_validacion": registro.estado_validacion,
+                "motivo_rechazo": None,
+            }
+        )
+
+    for nov in datos_validados.get("novedades", []):
+        uuid_cli = nov["uuid_cliente"]
+        existente_nov = (
+            NovedadRonda.objects.por_empresa(empresa)
+            .filter(uuid_cliente=uuid_cli)
+            .first()
+        )
+        if existente_nov is not None:
+            if existente_nov.guardia_id != usuario.id:
+                resumen["novedades_rechazadas"] += 1
+                resultados_novedades.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": "El identificador de novedad ya pertenece a otro guardia.",
+                    }
+                )
+                continue
+            resumen["novedades_duplicadas"] += 1
+            resultados_novedades.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "DUPLICADO_IDEMPOTENTE",
+                    "id_servidor": str(existente_nov.id),
+                    "estado_validacion": existente_nov.estado,
+                    "motivo_rechazo": None,
+                }
+            )
+            continue
+
+        turno_id_nov = nov.get("turno_id")
+        turno: Turno | None = None
+        if turno_id_nov is not None:
+            turno = (
+                Turno.objects.por_empresa(empresa)
+                .filter(
+                    id=turno_id_nov,
+                    instalacion_id=nov["instalacion_id"],
+                    instalacion__activa=True,
+                    guardia=usuario,
+                    estado__in=estados_turno_vigente,
+                )
+                .first()
+            )
+        instalacion = (
+            Instalacion.objects.por_empresa(empresa)
+            .filter(id=nov["instalacion_id"], activa=True)
+            .first()
+        )
+        if (turno_id_nov is not None and turno is None) or not instalacion:
+            resumen["novedades_rechazadas"] += 1
+            registrar_auditoria(
+                accion="NOVEDAD_RECHAZADA_NO_AUTORIZADA",
+                entidad="NovedadRonda",
+                entidad_id=str(uuid_cli),
+                empresa=empresa,
+                usuario=usuario,
+                resultado=AuditoriaAccion.Resultado.DENEGADO,
+                direccion_ip=direccion_ip,
+                agente_usuario=agente_usuario,
+                detalle={
+                    "dispositivo_id": dispositivo_id,
+                    "turno_id": str(turno_id_nov) if turno_id_nov is not None else None,
+                    "instalacion_id": str(nov["instalacion_id"]),
+                },
+            )
+            resultados_novedades.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": "Turno o instalación activa no autorizado para esta empresa.",
+                }
+            )
+            continue
+
+        archivo_foto_nov: ContentFile | None = None
+        if nov.get("evidencia_base64"):
+            try:
+                archivo_foto_nov = decodificar_y_sanitizar_evidencia(
+                    nov["evidencia_base64"], nov["evidencia_mime"]
+                )
+            except ValidationError as exc:
+                resumen["novedades_rechazadas"] += 1
+                resultados_novedades.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": exc.messages[0],
+                    }
+                )
+                continue
+
+        _auditar_anomalia_temporal(
+            usuario=usuario,
+            entidad="NovedadRonda",
+            uuid_cliente=uuid_cli,
+            registrado_en_dispositivo=nov["registrado_en_dispositivo"],
+            ahora_servidor=ahora_servidor,
+            dispositivo_id=dispositivo_id,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+        )
+
+        registro_asociado = None
+        if nov.get("registro_ronda_uuid_cliente"):
+            clave_ronda = str(nov["registro_ronda_uuid_cliente"])
+            candidato = marcajes_por_uuid.get(clave_ronda)
+            turno_esperado_id = turno.id if turno is not None else None
+            if (
+                candidato is not None
+                and candidato.turno_id == turno_esperado_id
+                and candidato.instalacion_id == instalacion.id
+                and candidato.guardia_id == usuario.id
+            ):
+                registro_asociado = candidato
+            else:
+                filtro_registro: dict[str, Any] = {
+                    "uuid_cliente": nov["registro_ronda_uuid_cliente"],
+                    "instalacion": instalacion,
+                    "guardia": usuario,
+                }
+                if turno is not None:
+                    filtro_registro["turno"] = turno
+                else:
+                    filtro_registro["turno__isnull"] = True
+                registro_asociado = (
+                    RegistroRonda.objects.por_empresa(empresa)
+                    .filter(**filtro_registro)
+                    .first()
+                )
+
+        try:
+            with transaction.atomic():
+                novedad = NovedadRonda.objects.create(
+                    empresa=empresa,
+                    uuid_cliente=uuid_cli,
+                    turno=turno,
+                    instalacion=instalacion,
+                    registro_ronda=registro_asociado,
+                    guardia=usuario,
+                    categoria=nov.get("categoria", "GENERAL"),
+                    severidad=nov.get("severidad", NovedadRonda.Severidad.MEDIA),
+                    titulo=nov["titulo"],
+                    descripcion=nov["descripcion"],
+                    latitud=nov.get("latitud"),
+                    longitud=nov.get("longitud"),
+                    evidencia_fotografica=archivo_foto_nov,
+                    registrado_en_dispositivo=nov["registrado_en_dispositivo"],
+                    sincronizado_en_servidor=ahora_servidor,
+                )
+                novedad_id_str = str(novedad.id)
+                empresa_id_str = str(empresa.id)
+                transaction.on_commit(
+                    lambda nid=novedad_id_str, eid=empresa_id_str: _encolar_alerta_novedad_segura(
+                        nid, eid
+                    )
+                )
+        except IntegrityError:
+            duplicada = (
+                NovedadRonda.objects.por_empresa(empresa)
+                .filter(uuid_cliente=uuid_cli, guardia=usuario)
+                .first()
+            )
+            if duplicada is not None:
+                resumen["novedades_duplicadas"] += 1
+                resultados_novedades.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "DUPLICADO_IDEMPOTENTE",
+                        "id_servidor": str(duplicada.id),
+                        "estado_validacion": duplicada.estado,
+                        "motivo_rechazo": None,
+                    }
+                )
+            else:
+                resumen["novedades_rechazadas"] += 1
+                resultados_novedades.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": "Conflicto de identificador de novedad.",
+                    }
+                )
+            continue
+
+        resumen["novedades_creadas"] += 1
+        resultados_novedades.append(
+            {
+                "uuid_cliente": str(uuid_cli),
+                "estado": "CREADO",
+                "id_servidor": str(novedad.id),
+                "estado_validacion": novedad.estado,
+                "motivo_rechazo": None,
+            }
+        )
+
+    return RespuestaSincronizarMovil(
+        sincronizado_en_servidor=ahora_servidor.isoformat(),
+        resumen=resumen,
+        marcajes=resultados_marcajes,
+        novedades=resultados_novedades,
+    )
+
+
+def procesar_lote_rondas(
+    *,
+    usuario: Usuario,
+    datos_validados: dict[str, Any],
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> RespuestaSincronizarMovil:
+    """Alias oficial de dominio que delega en ``sincronizar_lote_movil`` con transacción por ítem."""
+    return sincronizar_lote_movil(
+        usuario=usuario,
+        datos_validados=datos_validados,
+        direccion_ip=direccion_ip,
+        agente_usuario=agente_usuario,
+    )
+
+
+def _parsear_uuid_opcional(valor: str | None) -> uuid.UUID | None:
+    if not valor:
+        return None
+    try:
+        return uuid.UUID(str(valor).strip())
+    except ValueError:
+        return None
+
+
+def _parsear_fecha_opcional(valor: str | None) -> date | None:
+    if not valor:
+        return None
+    try:
+        return date.fromisoformat(str(valor).strip())
+    except ValueError:
+        return None
+
+
+def obtener_rondas_en_vivo(
+    empresa: Empresa,
+    *,
+    instalacion_id: str = "",
+    guardia_id: str = "",
+    fecha: str = "",
+    limite: int = 100,
+) -> dict[str, Any]:
+    """Obtiene los marcajes recientes y novedades filtrados estrictamente por ``empresa``."""
+    registros_qs = (
+        RegistroRonda.objects.por_empresa(empresa)
+        .select_related("instalacion", "punto_control", "guardia", "turno")
+        .prefetch_related("novedades")
+        .order_by("-registrado_en_dispositivo")
+    )
+    novedades_qs = (
+        NovedadRonda.objects.por_empresa(empresa)
+        .select_related("instalacion", "guardia", "turno", "registro_ronda")
+        .order_by("-registrado_en_dispositivo")
+    )
+
+    inst_uuid = _parsear_uuid_opcional(instalacion_id)
+    if inst_uuid is not None:
+        registros_qs = registros_qs.filter(instalacion_id=inst_uuid)
+        novedades_qs = novedades_qs.filter(instalacion_id=inst_uuid)
+
+    grd_uuid = _parsear_uuid_opcional(guardia_id)
+    if grd_uuid is not None:
+        registros_qs = registros_qs.filter(guardia_id=grd_uuid)
+        novedades_qs = novedades_qs.filter(guardia_id=grd_uuid)
+
+    fecha_obj = _parsear_fecha_opcional(fecha)
+    if fecha_obj is not None:
+        registros_qs = registros_qs.filter(registrado_en_dispositivo__date=fecha_obj)
+        novedades_qs = novedades_qs.filter(registrado_en_dispositivo__date=fecha_obj)
+
+    registros = list(registros_qs[:limite])
+    novedades = list(novedades_qs[:limite])
+
+    return {
+        "registros": registros,
+        "novedades": novedades,
+        "resumen": {
+            "total_registros": len(registros),
+            "validos": sum(
+                1 for r in registros if r.estado_validacion == RegistroRonda.EstadoValidacion.VALIDO
+            ),
+            "atrasados": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.ATRASADO
+            ),
+            "fuera_geocerca": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.FUERA_GEOCERCA
+            ),
+            "qr_invalidos": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.QR_INVALIDO
+            ),
+            "novedades_abiertas": sum(
+                1 for n in novedades if n.estado != NovedadRonda.Estado.RESUELTA
+            ),
+        },
+        "actualizado_en": timezone.now(),
+    }
+
+
+def obtener_datos_reporte_empresa(
+    empresa: Empresa,
+    *,
+    instalacion_id: str = "",
+    fecha_desde: str = "",
+    fecha_hasta: str = "",
+) -> dict[str, Any]:
+    """Construye KPIs y listados de cumplimiento de rondas para el reporte imprimible por empresa."""
+    registros_qs = (
+        RegistroRonda.objects.por_empresa(empresa)
+        .select_related("instalacion", "punto_control", "guardia", "turno")
+        .order_by("-registrado_en_dispositivo")
+    )
+    novedades_qs = (
+        NovedadRonda.objects.por_empresa(empresa)
+        .select_related("instalacion", "guardia", "turno")
+        .order_by("-registrado_en_dispositivo")
+    )
+
+    inst_uuid = _parsear_uuid_opcional(instalacion_id)
+    if inst_uuid is not None:
+        registros_qs = registros_qs.filter(instalacion_id=inst_uuid)
+        novedades_qs = novedades_qs.filter(instalacion_id=inst_uuid)
+
+    desde_obj = _parsear_fecha_opcional(fecha_desde)
+    if desde_obj is not None:
+        registros_qs = registros_qs.filter(registrado_en_dispositivo__date__gte=desde_obj)
+        novedades_qs = novedades_qs.filter(registrado_en_dispositivo__date__gte=desde_obj)
+
+    hasta_obj = _parsear_fecha_opcional(fecha_hasta)
+    if hasta_obj is not None:
+        registros_qs = registros_qs.filter(registrado_en_dispositivo__date__lte=hasta_obj)
+        novedades_qs = novedades_qs.filter(registrado_en_dispositivo__date__lte=hasta_obj)
+
+    registros = list(registros_qs[:500])
+    novedades = list(novedades_qs[:200])
+    total = len(registros)
+    validos = sum(
+        1 for r in registros if r.estado_validacion == RegistroRonda.EstadoValidacion.VALIDO
+    )
+    cumplimiento_pct = round((validos / total) * 100.0, 1) if total > 0 else 0.0
+
+    return {
+        "empresa": empresa,
+        "registros": registros,
+        "novedades": novedades,
+        "kpis": {
+            "total_rondas": total,
+            "total_marcajes": total,
+            "rondas_validas": validos,
+            "marcajes_validos": validos,
+            "rondas_atrasadas": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.ATRASADO
+            ),
+            "marcajes_atrasados": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.ATRASADO
+            ),
+            "rondas_fuera_geocerca": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.FUERA_GEOCERCA
+            ),
+            "rondas_qr_invalido": sum(
+                1
+                for r in registros
+                if r.estado_validacion == RegistroRonda.EstadoValidacion.QR_INVALIDO
+            ),
+            "total_novedades": len(novedades),
+            "novedades_criticas": sum(
+                1
+                for n in novedades
+                if n.severidad in {NovedadRonda.Severidad.ALTA, NovedadRonda.Severidad.CRITICA}
+            ),
+            "porcentaje_cumplimiento": cumplimiento_pct,
+        },
+        "generado_en": timezone.now(),
+        "filtros": {
+            "instalacion_id": instalacion_id,
+            "fecha_desde": fecha_desde,
+            "fecha_hasta": fecha_hasta,
+        },
+    }

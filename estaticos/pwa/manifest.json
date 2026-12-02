@@ -1,0 +1,47 @@
+{
+  "name": "CentriQ Guardia — Control de Rondas",
+  "short_name": "CentriQ",
+  "description": "Aplicación web progresiva Offline-First para registro de rondas con códigos QR y evidencia en terreno.",
+  "lang": "es-CL",
+  "dir": "ltr",
+  "id": "/pwa/",
+  "start_url": "/pwa/",
+  "scope": "/pwa/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0F172A",
+  "background_color": "#0F172A",
+  "categories": ["security", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/estaticos/CentriQ-Brand-Kit/02-web/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/estaticos/CentriQ-Brand-Kit/02-web/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/estaticos/CentriQ-Brand-Kit/02-web/maskable-icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/estaticos/CentriQ-Brand-Kit/02-web/maskable-icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/estaticos/CentriQ-Brand-Kit/03-app/app-icon-master.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+CentriQ — Kit de marca
+======================
+01-logos   Logotipo horizontal, vertical, wordmark e isotipo en 4 versiones
+           (positivo, negativo, mono-azul, mono-blanco). SVG con texto en curvas
+           (no requiere fuentes instaladas) + PNG transparentes en 1x/2x/4x.
+           "isotipo-simple" = versión reducida para tamaños menores a 48 px.
+02-web     favicon.ico/svg/png, apple-touch-icon, íconos PWA (incluye maskable),
+           site.webmanifest, imagen para redes (og-image) y head-snippet.html
+           con las etiquetas listas para pegar.
+03-app     ios/ (AppIcon sin transparencia, iOS aplica la máscara),
+           android/ (mipmap legacy + adaptive icon + Play Store 512),
+           splash/ y app-icon-master.svg.
+04-tokens  Colores y fuentes en CSS y JSON.
+
+Fuentes: Plus Jakarta Sans, Inter y JetBrains Mono (Google Fonts, licencia OFL).

@@ -1,0 +1,110 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CentriQ Guardia">
+  <title>Acceso Guardias — CentriQ</title>
+  <link rel="manifest" href="/pwa/manifest.json">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-32x32.png' %}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}">
+</head>
+<body class="pwa-login-body">
+  <main class="pwa-login-contenedor" aria-label="Acceso móvil para guardias">
+    <section class="pwa-login-tarjeta">
+      <header class="pwa-login-cabecera">
+        <img
+          src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
+          alt="CentriQ"
+          class="pwa-login-logo"
+        >
+        <span class="pwa-login-chip">App Terreno · Guardias</span>
+        <h1 class="pwa-login-titulo">Iniciar turno</h1>
+        <p class="pwa-login-subtitulo">
+          Ingresa con tu usuario asignado para escanear puntos QR y registrar novedades.
+        </p>
+      </header>
+
+      {% if error %}
+      <div class="pwa-login-error" role="alert">
+        {{ error }}
+      </div>
+      {% endif %}
+
+      <form method="post" action="/pwa/ingresar/" class="pwa-login-form" novalidate>
+        {% csrf_token %}
+
+        <div class="pwa-login-campo">
+          <label for="pwa-username" class="pwa-login-etiqueta">Usuario</label>
+          <input
+            type="text"
+            id="pwa-username"
+            name="username"
+            value="{{ username|default:'' }}"
+            class="pwa-login-input"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="Ej. j.perez"
+            required
+            autofocus
+          >
+        </div>
+
+        <div class="pwa-login-campo">
+          <label for="pwa-password" class="pwa-login-etiqueta">Contraseña</label>
+          <div class="pwa-login-clave-wrap">
+            <input
+              type="password"
+              id="pwa-password"
+              name="password"
+              class="pwa-login-input pwa-login-input--clave"
+              autocomplete="current-password"
+              placeholder="Ingresa tu contraseña"
+              required
+            >
+            <button
+              type="button"
+              id="btn-toggle-clave-pwa"
+              class="pwa-login-toggle"
+              aria-label="Mostrar contraseña"
+              aria-pressed="false"
+            >
+              Ver
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="pwa-login-boton">
+          Ingresar a Rondas
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+      var btn = document.getElementById("btn-toggle-clave-pwa");
+      var inp = document.getElementById("pwa-password");
+      if (!btn || !inp) return;
+      btn.addEventListener("click", function () {
+        var mostrar = inp.type === "password";
+        inp.type = mostrar ? "text" : "password";
+        btn.textContent = mostrar ? "Ocultar" : "Ver";
+        btn.setAttribute("aria-pressed", mostrar ? "true" : "false");
+        btn.setAttribute("aria-label", mostrar ? "Ocultar contraseña" : "Mostrar contraseña");
+      });
+    })();
+  </script>
+</body>
+</html>

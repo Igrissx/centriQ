@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block titulo %}Supervisión en Vivo — CentriQ{% endblock %}
+{% block barra_titulo %}Monitoreo de Rondas en Vivo{% endblock %}
+
+{% block acciones_topbar %}
+<span class="pulso-vivo" title="Actualización automática cada 30 segundos">
+  <span class="pulso-vivo__indicador" aria-hidden="true"></span>
+  En vivo · 30s
+</span>
+{% endblock %}
+
+{% block contenido %}
+<section class="pagina-encabezado">
+  <div>
+    <h1 class="pagina-encabezado__titulo">Panel de Supervisión en Vivo</h1>
+    <p class="pagina-encabezado__subtitulo">
+      Seguimiento en tiempo real de marcajes QR, sincronización offline, geolocalización GPS y novedades de terreno.
+    </p>
+  </div>
+  <div class="pagina-encabezado__acciones">
+    <span id="indicador-rondas-vivo" class="htmx-indicator">
+      <span class="spinner" aria-hidden="true"></span>
+      Actualizando rondas…
+    </span>
+    <a href="/panel/etiquetas-qr/" class="btn btn-secundario">Etiquetas QR</a>
+    <a href="/panel/reporte/" class="btn btn-primario">Reporte imprimible</a>
+  </div>
+</section>
+
+<!-- Filtros sin recarga de página -->
+<section class="panel-tarjeta" aria-label="Filtros de supervisión">
+  <div class="panel-tarjeta__cuerpo">
+    <form
+      id="filtros-supervision"
+      class="barra-filtros"
+      hx-get="/panel/rondas/vivo/"
+      hx-target="#contenedor-rondas-vivo"
+      hx-swap="innerHTML"
+      hx-indicator="#indicador-rondas-vivo"
+      hx-trigger="change, submit"
+    >
+      <div class="campo-grupo">
+        <label for="filtro-instalacion" class="campo-etiqueta">Instalación</label>
+        <select id="filtro-instalacion" name="instalacion" class="campo-control">
+          <option value="">Todas las instalaciones</option>
+          {% for inst in instalaciones %}
+          <option value="{{ inst.id }}" {% if filtro_instalacion|stringformat:"s" == inst.id|stringformat:"s" %}selected{% endif %}>
+            {{ inst.nombre }} ({{ inst.codigo }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="filtro-guardia" class="campo-etiqueta">Guardia</label>
+        <select id="filtro-guardia" name="guardia" class="campo-control">
+          <option value="">Todos los guardias</option>
+          {% for guardia in guardias %}
+          <option value="{{ guardia.id }}" {% if filtro_guardia|stringformat:"s" == guardia.id|stringformat:"s" %}selected{% endif %}>
+            {{ guardia.get_full_name|default:guardia.username }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="filtro-fecha" class="campo-etiqueta">Fecha</label>
+        <input
+          type="date"
+          id="filtro-fecha"
+          name="fecha"
+          value="{{ filtro_fecha|default:'' }}"
+          class="campo-control"
+        >
+      </div>
+
+      <div class="campo-grupo">
+        <button
+          type="button"
+          class="btn btn-primario"
+          hx-get="/panel/rondas/vivo/"
+          hx-target="#contenedor-rondas-vivo"
+          hx-include="#filtros-supervision"
+          hx-indicator="#indicador-rondas-vivo"
+        >
+          Actualizar ahora
+        </button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- Bloque en vivo con refresco automático cada 30 segundos -->
+<section
+  id="contenedor-rondas-vivo"
+  hx-get="/panel/rondas/vivo/"
+  hx-trigger="load, every 30s"
+  hx-include="#filtros-supervision"
+  hx-swap="innerHTML"
+  hx-indicator="#indicador-rondas-vivo"
+  aria-live="polite"
+>
+  {% include "panel/parciales/tabla_rondas_vivo.html" %}
+</section>
+{% endblock %}

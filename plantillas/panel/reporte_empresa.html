@@ -1,0 +1,223 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F172A">
+  <title>Reporte de Cumplimiento de Rondas — {{ empresa|default:"CentriQ" }}</title>
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-32x32.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/centriq.css' %}">
+</head>
+<body>
+  <header class="barra-impresion no-imprimir">
+    <div class="barra-impresion__marca">
+      <img
+        src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
+        alt="CentriQ"
+        class="barra-impresion__logo"
+      >
+      <div>
+        <strong>Reporte Corporativo de Cumplimiento</strong>
+        <div class="celda-secundaria" style="color: var(--texto-muted-oscuro);">
+          Vista optimizada para impresión directa o exportación a PDF
+        </div>
+      </div>
+    </div>
+    <div class="pagina-encabezado__acciones">
+      <a href="/panel/supervision/" class="btn btn-secundario">Volver a Supervisión</a>
+      <button type="button" class="btn btn-primario" onclick="window.print()">
+        Imprimir / Guardar PDF
+      </button>
+    </div>
+  </header>
+
+  <main class="documento-reporte">
+    <!-- Encabezado Corporativo -->
+    <header class="reporte-encabezado">
+      <div class="reporte-encabezado__marca">
+        <img
+          src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-positivo.svg' %}"
+          alt="CentriQ"
+          class="reporte-encabezado__logo"
+        >
+        <div>
+          <h1 style="font-size: 1.35rem;">Reporte de Cumplimiento de Rondas</h1>
+          <p class="celda-secundaria" style="font-size: 0.9rem; color: var(--texto-secundario);">
+            {% if empresa %}{% if empresa.nombre_fantasia %}{{ empresa.nombre_fantasia }}{% elif empresa.razon_social %}{{ empresa.razon_social }}{% else %}{{ empresa }}{% endif %}{% else %}Empresa Cliente{% endif %}
+            {% if empresa.rut_identificador %} · RUT {{ empresa.rut_identificador }}{% endif %}
+          </p>
+        </div>
+      </div>
+
+      <div class="reporte-metadatos">
+        <div>
+          <strong>Período:</strong>
+          {% if fecha_inicio and fecha_fin %}
+            {{ fecha_inicio|date:"d/m/Y" }} al {{ fecha_fin|date:"d/m/Y" }}
+          {% elif filtros.fecha_desde and filtros.fecha_hasta %}
+            {{ filtros.fecha_desde }} al {{ filtros.fecha_hasta }}
+          {% elif filtros.fecha_desde %}
+            Desde {{ filtros.fecha_desde }}
+          {% elif filtros.fecha_hasta %}
+            Hasta {{ filtros.fecha_hasta }}
+          {% elif fecha %}
+            {{ fecha|date:"d/m/Y" }}
+          {% else %}
+            Período vigente
+          {% endif %}
+        </div>
+        {% if instalacion %}
+        <div><strong>Instalación:</strong> {{ instalacion.nombre }}</div>
+        {% endif %}
+        <div>
+          <strong>Emitido:</strong>
+          {% if generado_en %}{{ generado_en|date:"d/m/Y H:i" }}{% else %}{% now "d/m/Y H:i" %}{% endif %}
+        </div>
+      </div>
+    </header>
+
+    <!-- Resumen de KPIs -->
+    <section class="grid-kpis" aria-label="Resumen ejecutivo de cumplimiento">
+      <article class="tarjeta-kpi">
+        <span class="tarjeta-kpi__etiqueta">Cumplimiento</span>
+        <div class="tarjeta-kpi__valor">{{ kpis.porcentaje_cumplimiento|default:0 }}%</div>
+        <span class="tarjeta-kpi__pie">Marcajes válidos sobre el total</span>
+      </article>
+
+      <article class="tarjeta-kpi tarjeta-kpi--ok">
+        <span class="tarjeta-kpi__etiqueta">Marcajes válidos</span>
+        <div class="tarjeta-kpi__valor">{{ kpis.marcajes_validos|default:0 }}</div>
+        <span class="tarjeta-kpi__pie">De {{ kpis.total_marcajes|default:0 }} registros totales</span>
+      </article>
+
+      <article class="tarjeta-kpi tarjeta-kpi--alerta">
+        <span class="tarjeta-kpi__etiqueta">Atrasados / Offline</span>
+        <div class="tarjeta-kpi__valor">{{ kpis.marcajes_atrasados|default:0 }}</div>
+        <span class="tarjeta-kpi__pie">Registros con atraso en ventana</span>
+      </article>
+
+      <article class="tarjeta-kpi tarjeta-kpi--critico">
+        <span class="tarjeta-kpi__etiqueta">Alertas / Novedades</span>
+        <div class="tarjeta-kpi__valor">{{ kpis.total_novedades|default:0 }}</div>
+        <span class="tarjeta-kpi__pie">Incidentes reportados en el período</span>
+      </article>
+    </section>
+
+    <!-- Tabla de Registros de Rondas -->
+    <section>
+      <h2 style="font-size: 1.05rem; margin-bottom: 0.75rem;">Detalle de marcajes de rondas</h2>
+      {% if registros %}
+      <div class="tabla-contenedor">
+        <table class="tabla-centriq">
+          <thead>
+            <tr>
+              <th>Fecha y hora (Disp.)</th>
+              <th>Instalación</th>
+              <th>Punto QR</th>
+              <th>Guardia</th>
+              <th>Estado</th>
+              <th>Modo</th>
+              <th>Coordenadas</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for registro in registros %}
+            <tr>
+              <td class="texto-mono">{{ registro.registrado_en_dispositivo|date:"d/m/Y H:i" }}</td>
+              <td>{{ registro.instalacion.nombre }}</td>
+              <td>
+                <span class="texto-mono">{{ registro.punto_control.codigo_interno }}</span>
+                — {{ registro.punto_control.nombre }}
+              </td>
+              <td>{{ registro.guardia.get_full_name|default:registro.guardia.username }}</td>
+              <td>
+                {% if registro.estado_validacion == "VALIDO" %}
+                  <span class="badge badge--ok">Válido</span>
+                {% elif registro.estado_validacion == "ATRASADO" %}
+                  <span class="badge badge--alerta">Atrasado</span>
+                {% elif registro.estado_validacion == "FUERA_GEOCERCA" %}
+                  <span class="badge badge--critico">Fuera geocerca</span>
+                {% else %}
+                  <span class="badge badge--critico">{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
+                {% endif %}
+              </td>
+              <td>{% if registro.capturado_sin_conexion %}Offline{% else %}En línea{% endif %}</td>
+              <td class="texto-mono">
+                {% if registro.latitud is not None and registro.longitud is not None %}
+                  {{ registro.latitud }}, {{ registro.longitud }}
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="estado-vacio">
+        <div class="estado-vacio__titulo">Sin registros de rondas en el período seleccionado</div>
+      </div>
+      {% endif %}
+    </section>
+
+    <!-- Tabla de Novedades -->
+    <section>
+      <h2 style="font-size: 1.05rem; margin-bottom: 0.75rem;">Novedades e incidentes registrados</h2>
+      {% if novedades %}
+      <div class="tabla-contenedor">
+        <table class="tabla-centriq">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Instalación</th>
+              <th>Guardia</th>
+              <th>Severidad</th>
+              <th>Título y descripción</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for novedad in novedades %}
+            <tr>
+              <td class="texto-mono">{{ novedad.registrado_en_dispositivo|date:"d/m/Y H:i" }}</td>
+              <td>{{ novedad.instalacion.nombre }}</td>
+              <td>{{ novedad.guardia.get_full_name|default:novedad.guardia.username }}</td>
+              <td>
+                {% if novedad.severidad == "CRITICA" or novedad.severidad == "ALTA" %}
+                  <span class="badge badge--critico">{{ novedad.get_severidad_display|default:novedad.severidad }}</span>
+                {% elif novedad.severidad == "MEDIA" %}
+                  <span class="badge badge--alerta">{{ novedad.get_severidad_display|default:"Media" }}</span>
+                {% else %}
+                  <span class="badge badge--ok">{{ novedad.get_severidad_display|default:"Baja" }}</span>
+                {% endif %}
+              </td>
+              <td>
+                <div class="celda-principal">{{ novedad.titulo }}</div>
+                <div class="celda-secundaria">{{ novedad.descripcion }}</div>
+              </td>
+              <td>{{ novedad.get_estado_display|default:novedad.estado }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="celda-secundaria">No se registraron novedades operativas durante este período.</p>
+      {% endif %}
+    </section>
+
+    <footer class="reporte-pie">
+      <span>Documento generado por CentriQ SaaS · Trazabilidad criptográfica HMAC-SHA256</span>
+      <span>Uso exclusivo de {{ empresa|default:"la empresa cliente" }}</span>
+    </footer>
+  </main>
+</body>
+</html>

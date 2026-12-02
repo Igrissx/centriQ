@@ -1,0 +1,192 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="application-name" content="CentriQ">
+  <meta name="apple-mobile-web-app-title" content="CentriQ">
+  <title>{% block titulo %}CentriQ — Control de Rondas QR{% endblock %}</title>
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-32x32.png' %}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/centriq.css' %}">
+  {% block head_extra %}{% endblock %}
+</head>
+<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  <div class="sidebar-overlay no-imprimir" data-cerrar-sidebar aria-hidden="true"></div>
+
+  <div class="centriq-layout">
+    <!-- Barra Lateral CentriQ -->
+    <aside class="centriq-sidebar no-imprimir" aria-label="Navegación principal">
+      <div class="sidebar-cabecera">
+        <a href="/panel/supervision/" class="marca-centriq" aria-label="CentriQ — Control de Rondas">
+          <img
+            src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-negativo.svg' %}"
+            alt="CentriQ — Control de Rondas"
+            class="marca-centriq__logo"
+          >
+        </a>
+      </div>
+
+      <nav class="sidebar-navegacion">
+        {% if request.user.is_authenticated and request.user.es_super_administrador %}
+        <div>
+          <div class="nav-grupo__titulo">Plataforma SaaS</div>
+          <ul class="nav-lista">
+            <li>
+              <a href="/superadmin/" class="nav-enlace {% if '/superadmin/' in request.path %}activo{% endif %}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+                </svg>
+                Panel SuperAdmin
+              </a>
+            </li>
+          </ul>
+        </div>
+        {% endif %}
+
+        <div>
+          <div class="nav-grupo__titulo">Operación y Supervisión</div>
+          <ul class="nav-lista">
+            <li>
+              <a href="/panel/supervision/" class="nav-enlace {% if request.path == '/panel/' or '/panel/supervision/' in request.path %}activo{% endif %}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                </svg>
+                Supervisión en Vivo
+              </a>
+            </li>
+            {% if request.user.is_authenticated and request.user.rol == 'ADMIN_EMPRESA' or request.user.is_authenticated and request.user.rol == 'SUPERVISOR' %}
+            <li>
+              <a href="/panel/gestion/" class="nav-enlace {% if request.path|slice:':15' == '/panel/gestion/' %}activo{% endif %}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+                </svg>
+                Gestión de Empresa
+              </a>
+            </li>
+            {% endif %}
+            <li>
+              <a href="/panel/etiquetas-qr/" class="nav-enlace {% if '/panel/etiquetas-qr/' in request.path %}activo{% endif %}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14h1v3h-1zM14 20h7"/>
+                </svg>
+                Etiquetas QR
+              </a>
+            </li>
+            <li>
+              <a href="/panel/reporte/" class="nav-enlace {% if '/panel/reporte/' in request.path %}activo{% endif %}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+                Reporte de Cumplimiento
+              </a>
+            </li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="nav-grupo__titulo">Terreno (Móvil)</div>
+          <ul class="nav-lista">
+            <li>
+              <a href="/pwa/" class="nav-enlace">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
+                </svg>
+                PWA Guardia (Offline)
+              </a>
+            </li>
+          </ul>
+        </div>
+      </nav>
+
+      <div class="sidebar-pie">
+        {% if request.user.is_authenticated %}
+        <div class="usuario-resumen">
+          <div class="usuario-avatar" aria-hidden="true">
+            {{ request.user.username|slice:":2"|upper }}
+          </div>
+          <div class="usuario-meta">
+            <div class="usuario-meta__nombre">{{ request.user.get_full_name|default:request.user.username }}</div>
+            <div class="usuario-meta__rol">{{ request.user.get_rol_display|default:"Usuario" }}</div>
+          </div>
+        </div>
+        <form method="post" action="{% url 'cuentas_salir' %}" class="form-cerrar-sesion">
+          {% csrf_token %}
+          <button type="submit" class="btn-cerrar-sesion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+            <span>Cerrar sesión</span>
+          </button>
+        </form>
+        {% else %}
+        <div class="usuario-resumen">
+          <div class="usuario-avatar" aria-hidden="true">CQ</div>
+          <div class="usuario-meta">
+            <div class="usuario-meta__nombre">Sesión no iniciada</div>
+            <div class="usuario-meta__rol">Acceso restringido</div>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </aside>
+
+    <!-- Columna Principal -->
+    <div class="centriq-principal">
+      <header class="centriq-topbar no-imprimir">
+        <div class="topbar-izquierda">
+          <button type="button" class="boton-menu-movil" data-toggle-sidebar aria-label="Abrir menú de navegación">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <span class="topbar-titulo">{% block barra_titulo %}Panel Operativo{% endblock %}</span>
+        </div>
+
+        <div class="topbar-derecha">
+          {% if request.user.is_authenticated and request.user.empresa %}
+          <span class="chip-empresa" title="Empresa activa aislada">
+            <span class="badge__punto"></span>
+            {{ request.user.empresa }}
+          </span>
+          {% elif request.user.is_authenticated and request.user.es_super_administrador %}
+          <span class="chip-empresa" title="Acceso global SuperAdministrador">
+            <span class="badge__punto"></span>
+            Vista Global SaaS
+          </span>
+          {% endif %}
+          {% block acciones_topbar %}{% endblock %}
+        </div>
+      </header>
+
+      <main class="centriq-contenido">
+        {% if messages %}
+        <div id="centriq-mensajes-iniciales" hidden>
+          {% for message in messages %}
+          <span data-mensaje-nivel="{{ message.tags }}" data-mensaje-texto="{{ message }}"></span>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% block contenido %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <!-- HTMX y SweetAlert2 -->
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
+  <script src="{% static 'js/panel_alertas.js' %}" defer></script>
+  {% block scripts_extra %}{% endblock %}
+</body>
+</html>

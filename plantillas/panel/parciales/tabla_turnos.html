@@ -1,0 +1,86 @@
+{% if turnos %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Instalación</th>
+        <th>Guardia</th>
+        <th>Horario programado</th>
+        <th>Intervalo / Tolerancia</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for turno in turnos %}
+      <tr>
+        <td>
+          <div class="celda-principal">{{ turno.instalacion.nombre }}</div>
+          <div class="celda-secundaria texto-mono">{{ turno.instalacion.codigo }}</div>
+        </td>
+        <td>
+          <div class="celda-principal">{{ turno.guardia.get_full_name|default:turno.guardia.username }}</div>
+          <div class="celda-secundaria texto-mono">@{{ turno.guardia.username }}</div>
+        </td>
+        <td>
+          <div class="celda-principal texto-mono">{{ turno.inicio_programado|date:"d/m/Y H:i" }}</div>
+          <div class="celda-secundaria texto-mono">hasta {{ turno.fin_programado|date:"d/m/Y H:i" }}</div>
+        </td>
+        <td>
+          <div class="lista-limites">
+            <span class="pildora-limite">Cada <strong>{{ turno.intervalo_ronda_minutos }} min</strong></span>
+            <span class="pildora-limite">Tol: <strong>{{ turno.tolerancia_atraso_minutos }} min</strong></span>
+          </div>
+        </td>
+        <td>
+          {% if turno.estado == "EN_CURSO" %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>En curso</span>
+          {% elif turno.estado == "PROGRAMADO" %}
+            <span class="badge badge--info"><span class="badge__punto"></span>Programado</span>
+          {% elif turno.estado == "CANCELADO" %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>Cancelado</span>
+          {% else %}
+            <span class="badge badge--neutro"><span class="badge__punto"></span>Finalizado</span>
+          {% endif %}
+        </td>
+        <td>
+          <div class="acciones-fila">
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-editar-turno
+              data-id="{{ turno.id }}"
+              data-instalacion-id="{{ turno.instalacion.id }}"
+              data-guardia-id="{{ turno.guardia.id }}"
+              data-inicio="{{ turno.inicio_programado|date:'Y-m-d\TH:i' }}"
+              data-fin="{{ turno.fin_programado|date:'Y-m-d\TH:i' }}"
+              data-intervalo="{{ turno.intervalo_ronda_minutos }}"
+              data-tolerancia="{{ turno.tolerancia_atraso_minutos }}"
+              data-estado="{{ turno.estado }}"
+            >
+              Editar
+            </button>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay turnos programados</div>
+  <p class="estado-vacio__texto">
+    Asigna un guardia a una instalación con su frecuencia de rondas usando <strong>+ Nuevo turno</strong>.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST %}
+<span id="contador-tab-turnos" class="tab-superadmin__contador" hx-swap-oob="true">{{ turnos|length }}</span>
+{% endif %}

@@ -1,0 +1,22 @@
+:root {
+  /* Marca */
+  --cq-verde-centinela: #00B894;  /* primario / acción */
+  --cq-azul-boveda: #0F293A;      /* primario / estructura */
+  /* Superficies */
+  --cq-pizarra-nocturna: #0F172A; /* fondo modo oscuro */
+  --cq-gris-tecnico: #F8FAFC;     /* fondo claro */
+  --cq-borde: #E2E8F0;
+  --cq-texto-secundario: #475569;
+  /* Estados */
+  --cq-ambar-offline: #F59E0B;
+  --cq-rojo-alerta: #EF4444;
+  /* Texto sobre blanco (WCAG AA) */
+  --cq-verde-texto: #007A62;
+  --cq-ambar-texto: #B45309;
+  --cq-rojo-texto: #DC2626;
+  /* Tipografía */
+  --cq-font-display: "Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif;
+  --cq-font-body: "Inter", system-ui, Arial, sans-serif;
+  --cq-font-mono: "JetBrains Mono", Consolas, monospace;
+  --cq-radius: 10px;
+}

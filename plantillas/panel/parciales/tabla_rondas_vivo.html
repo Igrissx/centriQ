@@ -1,0 +1,211 @@
+<!-- Tabla de Marcajes QR en Vivo -->
+<div class="panel-tarjeta">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Marcajes de rondas recientes</h2>
+    <span class="celda-secundaria">
+      {% if actualizado_en %}
+        Última lectura: {{ actualizado_en|date:"H:i:s" }}
+      {% else %}
+        Actualización automática activa cada 30s
+      {% endif %}
+    </span>
+  </div>
+
+  {% if registros %}
+  <div class="tabla-contenedor">
+    <table class="tabla-centriq">
+      <thead>
+        <tr>
+          <th>Hora marcaje</th>
+          <th>Instalación y punto QR</th>
+          <th>Guardia</th>
+          <th>Validación</th>
+          <th>Conectividad</th>
+          <th>Ubicación GPS</th>
+          <th>Evidencia / Obs.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for registro in registros %}
+        <tr>
+          <td>
+            <div class="celda-principal texto-mono">
+              {{ registro.registrado_en_dispositivo|date:"d/m/Y H:i" }}
+            </div>
+            <div class="celda-secundaria">
+              Sinc: {{ registro.sincronizado_en_servidor|date:"H:i:s" }}
+            </div>
+          </td>
+
+          <td>
+            <div class="celda-principal">{{ registro.instalacion.nombre }}</div>
+            <div class="celda-secundaria">
+              <span class="texto-mono">{{ registro.punto_control.codigo_interno }}</span>
+              · {{ registro.punto_control.nombre }}
+            </div>
+          </td>
+
+          <td>
+            <div class="celda-principal">
+              {{ registro.guardia.get_full_name|default:registro.guardia.username }}
+            </div>
+            <div class="celda-secundaria">@{{ registro.guardia.username }}</div>
+          </td>
+
+          <td>
+            {% if registro.estado_validacion == "VALIDO" %}
+              <span class="badge badge--ok"><span class="badge__punto"></span>Válido</span>
+            {% elif registro.estado_validacion == "ATRASADO" %}
+              <span class="badge badge--alerta"><span class="badge__punto"></span>Atrasado</span>
+            {% elif registro.estado_validacion == "FUERA_GEOCERCA" %}
+              <span class="badge badge--critico"><span class="badge__punto"></span>Fuera de geocerca</span>
+            {% elif registro.estado_validacion == "QR_INVALIDO" %}
+              <span class="badge badge--critico"><span class="badge__punto"></span>QR inválido</span>
+            {% else %}
+              <span class="badge badge--neutro">{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
+            {% endif %}
+          </td>
+
+          <td>
+            {% if registro.capturado_sin_conexion %}
+              <span class="badge badge--alerta" title="Capturado en modo Offline-First y sincronizado al recuperar señal">
+                <span class="badge__punto"></span>Offline
+              </span>
+            {% else %}
+              <span class="badge badge--ok">
+                <span class="badge__punto"></span>En línea
+              </span>
+            {% endif %}
+          </td>
+
+          <td>
+            {% if registro.latitud is not None and registro.longitud is not None %}
+              <a
+                href="https://www.google.com/maps?q={{ registro.latitud }},{{ registro.longitud }}"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="enlace-gps"
+                title="Abrir coordenadas en mapa"
+              >
+                {{ registro.latitud }}, {{ registro.longitud }}
+              </a>
+              {% if registro.precision_gps_metros %}
+              <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
+              {% endif %}
+            {% else %}
+              <span class="celda-secundaria">Sin GPS</span>
+            {% endif %}
+          </td>
+
+          <td>
+            <div style="display: flex; align-items: center; gap: 0.6rem;">
+              {% if registro.evidencia_fotografica %}
+              <img
+                src="{{ registro.evidencia_fotografica.url }}"
+                alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
+                class="miniatura-evidencia"
+                data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
+                data-evidencia-titulo="Evidencia — {{ registro.punto_control.nombre }}"
+                data-evidencia-detalle="{{ registro.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+              >
+              {% endif %}
+              {% if registro.observacion %}
+                <span class="celda-secundaria" style="max-width: 200px;">{{ registro.observacion }}</span>
+              {% elif not registro.evidencia_fotografica %}
+                <span class="celda-secundaria">—</span>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="estado-vacio">
+    <div class="estado-vacio__icono" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+      </svg>
+    </div>
+    <div class="estado-vacio__titulo">Sin marcajes registrados para este filtro</div>
+    <p class="estado-vacio__texto">
+      Cuando los guardias escaneen puntos de control QR (en línea o al sincronizar tras estar offline), los registros aparecerán aquí automáticamente.
+    </p>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Visor de Novedades con Fotografía -->
+<div class="panel-tarjeta" style="margin-top: 1.5rem;">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Novedades e incidentes de terreno</h2>
+    <span class="badge badge--neutro">{{ novedades|length|default:0 }} registradas</span>
+  </div>
+  <div class="panel-tarjeta__cuerpo">
+    {% if novedades %}
+    <div class="grid-novedades">
+      {% for novedad in novedades %}
+      <article class="tarjeta-novedad {% if novedad.severidad == 'CRITICA' or novedad.severidad == 'ALTA' %}tarjeta-novedad--critica{% elif novedad.severidad == 'BAJA' %}tarjeta-novedad--baja{% endif %}">
+        <div class="tarjeta-kpi__cabecera">
+          {% if novedad.severidad == "CRITICA" or novedad.severidad == "ALTA" %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>{{ novedad.get_severidad_display|default:novedad.severidad }}</span>
+          {% elif novedad.severidad == "MEDIA" %}
+            <span class="badge badge--alerta"><span class="badge__punto"></span>{{ novedad.get_severidad_display|default:"Media" }}</span>
+          {% else %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>{{ novedad.get_severidad_display|default:"Baja" }}</span>
+          {% endif %}
+          <span class="celda-secundaria texto-mono">{{ novedad.registrado_en_dispositivo|date:"d/m/Y H:i" }}</span>
+        </div>
+
+        <div>
+          <h3 style="font-size: 0.96rem;">{{ novedad.titulo }}</h3>
+          <p class="celda-secundaria" style="margin-top: 0.3rem; color: var(--texto-secundario);">
+            {{ novedad.descripcion }}
+          </p>
+        </div>
+
+        {% if novedad.evidencia_fotografica %}
+        <img
+          src="{{ novedad.evidencia_fotografica.url }}"
+          alt="Fotografía de novedad: {{ novedad.titulo }}"
+          class="miniatura-evidencia--grande"
+          data-evidencia-url="{{ novedad.evidencia_fotografica.url }}"
+          data-evidencia-titulo="{{ novedad.titulo }}"
+          data-evidencia-detalle="{{ novedad.instalacion.nombre }} · Reportado por {{ novedad.guardia.get_full_name|default:novedad.guardia.username }}"
+        >
+        {% endif %}
+
+        <div class="tarjeta-kpi__cabecera" style="margin-top: auto; padding-top: 0.4rem; border-top: 1px solid var(--borde-sutil);">
+          <span class="celda-secundaria">
+            {{ novedad.instalacion.nombre }} · {{ novedad.guardia.get_full_name|default:novedad.guardia.username }}
+          </span>
+          {% if novedad.latitud is not None and novedad.longitud is not None %}
+          <a
+            href="https://www.google.com/maps?q={{ novedad.latitud }},{{ novedad.longitud }}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="enlace-gps"
+          >
+            Ver GPS
+          </a>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="estado-vacio">
+      <div class="estado-vacio__icono" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+      </div>
+      <div class="estado-vacio__titulo">Sin novedades reportadas</div>
+      <p class="estado-vacio__texto">
+        No se registran incidentes ni alertas fotográficas en el rango seleccionado.
+      </p>
+    </div>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,15 @@
+{
+  "color": {
+    "verde-centinela": "#00B894",
+    "azul-boveda": "#0F293A",
+    "pizarra-nocturna": "#0F172A",
+    "gris-tecnico": "#F8FAFC",
+    "ambar-offline": "#F59E0B",
+    "rojo-alerta": "#EF4444"
+  },
+  "font": {
+    "display": "Plus Jakarta Sans 700-800",
+    "body": "Inter 400-500",
+    "mono": "JetBrains Mono 500-700"
+  }
+}

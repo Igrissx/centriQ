@@ -1,0 +1,103 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F172A">
+  <title>Impresión de Etiquetas QR — {{ empresa|default:"CentriQ" }}</title>
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-32x32.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/centriq.css' %}">
+</head>
+<body>
+  <header class="barra-impresion no-imprimir">
+    <div class="barra-impresion__marca">
+      <img
+        src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
+        alt="CentriQ"
+        class="barra-impresion__logo"
+      >
+      <div>
+        <strong>Impresión de Etiquetas de Puntos de Control QR</strong>
+        <div class="celda-secundaria" style="color: var(--texto-muted-oscuro);">
+          {% if empresa %}{{ empresa }}{% elif request.user.is_authenticated and request.user.empresa %}{{ request.user.empresa }}{% else %}Empresa{% endif %}
+          {% if instalacion %} · Instalación: {{ instalacion.nombre }}{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="pagina-encabezado__acciones">
+      <a href="/panel/supervision/" class="btn btn-secundario">Volver a Supervisión</a>
+      <button type="button" class="btn btn-primario" onclick="window.print()">
+        Imprimir etiquetas
+      </button>
+    </div>
+  </header>
+
+  <main class="hoja-etiquetas">
+    {% if puntos %}
+    <div class="grid-etiquetas-qr">
+      {% for punto in puntos %}
+      <article class="etiqueta-qr">
+        <div class="etiqueta-qr__marca-corte">
+          <span>✂ Marco de corte</span>
+          <img
+            src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-positivo.svg' %}"
+            alt="CentriQ"
+            class="etiqueta-qr__logo"
+          >
+        </div>
+
+        <div class="etiqueta-qr__empresa">
+          {{ empresa|default:punto.empresa }}
+        </div>
+        <div class="etiqueta-qr__instalacion">
+          {{ punto.instalacion.nombre }}
+        </div>
+
+        <div class="etiqueta-qr__contenedor-codigo" data-punto-id="{{ punto.id }}">
+          {% if punto.qr_data_uri %}
+            <img src="{{ punto.qr_data_uri }}" alt="Código QR {{ punto.codigo_interno }}">
+          {% elif punto.imagen_qr_url %}
+            <img src="{{ punto.imagen_qr_url }}" alt="Código QR {{ punto.codigo_interno }}">
+          {% elif punto.qr_svg %}
+            {{ punto.qr_svg|safe }}
+          {% else %}
+            <div class="celda-secundaria" style="padding: 0.75rem;">
+              <strong style="display: block; color: var(--texto-principal); margin-bottom: 0.25rem;">QR Firmado</strong>
+              <span class="texto-mono" style="font-size: 0.7rem; word-break: break-all;">{{ punto.codigo_interno }}</span>
+            </div>
+          {% endif %}
+        </div>
+
+        <div class="etiqueta-qr__codigo">{{ punto.codigo_interno }}</div>
+        <div class="etiqueta-qr__nombre">{{ punto.nombre }}</div>
+
+        {% if punto.ubicacion_detalle %}
+        <div class="etiqueta-qr__ubicacion">{{ punto.ubicacion_detalle }}</div>
+        {% endif %}
+
+        <div class="etiqueta-qr__pie">
+          Punto verificado HMAC-SHA256 · Escanear con PWA CentriQ
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="panel-tarjeta">
+      <div class="estado-vacio">
+        <div class="estado-vacio__titulo">No hay puntos de control QR disponibles para imprimir</div>
+        <p class="estado-vacio__texto">
+          Registra o activa puntos de control en una instalación para generar sus etiquetas físicas con firma criptográfica.
+        </p>
+      </div>
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>

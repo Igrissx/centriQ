@@ -1,0 +1,93 @@
+{% if puntos %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Instalación</th>
+        <th>Código</th>
+        <th>Punto de control</th>
+        <th>Orden / Foto</th>
+        <th>Firma QR</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for punto in puntos %}
+      <tr>
+        <td>
+          <div class="celda-principal">{{ punto.instalacion.nombre }}</div>
+          <div class="celda-secundaria texto-mono">{{ punto.instalacion.codigo }}</div>
+        </td>
+        <td>
+          <span class="texto-mono celda-principal">{{ punto.codigo_interno }}</span>
+        </td>
+        <td>
+          <div class="celda-principal">{{ punto.nombre }}</div>
+          {% if punto.ubicacion_detalle %}
+          <div class="celda-secundaria">{{ punto.ubicacion_detalle }}</div>
+          {% endif %}
+        </td>
+        <td>
+          <div class="lista-limites">
+            <span class="pildora-limite">Orden: <strong>#{{ punto.orden_secuencial }}</strong></span>
+            {% if punto.requiere_foto %}
+            <span class="badge badge--info">Foto obligatoria</span>
+            {% else %}
+            <span class="badge badge--neutro">Foto opcional</span>
+            {% endif %}
+          </div>
+        </td>
+        <td>
+          <div class="lista-limites">
+            <span class="badge badge--ok"><span class="badge__punto"></span>HMAC-SHA256</span>
+            {% if not punto.activo %}
+            <span class="badge badge--critico">Inactivo</span>
+            {% endif %}
+          </div>
+        </td>
+        <td>
+          <div class="acciones-fila">
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-editar-punto
+              data-id="{{ punto.id }}"
+              data-instalacion-id="{{ punto.instalacion.id }}"
+              data-codigo="{{ punto.codigo_interno }}"
+              data-nombre="{{ punto.nombre }}"
+              data-ubicacion="{{ punto.ubicacion_detalle|default:'' }}"
+              data-orden="{{ punto.orden_secuencial }}"
+              data-latitud="{{ punto.latitud|default_if_none:'' }}"
+              data-longitud="{{ punto.longitud|default_if_none:'' }}"
+              data-requiere-foto="{% if punto.requiere_foto %}true{% else %}false{% endif %}"
+              data-activo="{% if punto.activo %}true{% else %}false{% endif %}"
+            >
+              Editar
+            </button>
+            <a href="/panel/etiquetas-qr/?instalacion={{ punto.instalacion.id }}" class="btn btn-sm btn-secundario">
+              Imprimir QR
+            </a>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14h1v3h-1zM14 20h7"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay puntos de control QR creados</div>
+  <p class="estado-vacio__texto">
+    Agrega puntos de control con firma criptográfica HMAC-SHA256 usando <strong>+ Nuevo punto QR</strong>.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST %}
+<span id="contador-tab-puntos" class="tab-superadmin__contador" hx-swap-oob="true">{{ puntos|length }}</span>
+{% endif %}

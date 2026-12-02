@@ -1,0 +1,111 @@
+{% if personal %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Nombre / Usuario</th>
+        <th>Rol</th>
+        <th>Instalaciones asignadas</th>
+        <th>RUT / Contacto</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for persona in personal %}
+      <tr>
+        <td>
+          <div class="celda-principal">{{ persona.get_full_name|default:persona.username }}</div>
+          <div class="celda-secundaria texto-mono">@{{ persona.username }}</div>
+        </td>
+        <td>
+          {% if persona.rol == "SUPERVISOR" %}
+            <span class="badge badge--info">Supervisor</span>
+          {% else %}
+            <span class="badge badge--neutro">Guardia</span>
+          {% endif %}
+        </td>
+        <td>
+          {% with asignadas=persona.instalaciones_asignadas.all %}
+            {% if asignadas %}
+            <div class="lista-limites">
+              {% for inst in asignadas %}
+              <span class="pildora-limite">{{ inst.nombre }}</span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <span class="celda-secundaria">Todas las instalaciones</span>
+            {% endif %}
+          {% endwith %}
+        </td>
+        <td>
+          <div class="celda-principal texto-mono">{{ persona.rut_documento|default:"—" }}</div>
+          <div class="celda-secundaria">
+            {% if persona.email %}{{ persona.email }}{% endif %}
+            {% if persona.telefono %}{% if persona.email %} · {% endif %}{{ persona.telefono }}{% endif %}
+          </div>
+        </td>
+        <td>
+          {% if persona.is_active %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>Activo</span>
+          {% else %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>Inactivo</span>
+          {% endif %}
+        </td>
+        <td>
+          <div class="acciones-fila">
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-editar-personal
+              data-id="{{ persona.id }}"
+              data-username="{{ persona.username }}"
+              data-first-name="{{ persona.first_name|default:'' }}"
+              data-last-name="{{ persona.last_name|default:'' }}"
+              data-rol="{{ persona.rol }}"
+              data-rut="{{ persona.rut_documento|default:'' }}"
+              data-telefono="{{ persona.telefono|default:'' }}"
+              data-email="{{ persona.email|default:'' }}"
+              data-instalaciones-ids="{% for inst in persona.instalaciones_asignadas.all %}{{ inst.id }}{% if not forloop.last %},{% endif %}{% endfor %}"
+              data-activo="{% if persona.is_active %}true{% else %}false{% endif %}"
+            >
+              Editar
+            </button>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay personal operativo registrado</div>
+  <p class="estado-vacio__texto">
+    Crea cuentas de <strong>Guardia</strong> o <strong>Supervisor</strong> usando el botón <strong>+ Nuevo integrante</strong>.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST %}
+<span id="contador-tab-personal" class="tab-superadmin__contador" hx-swap-oob="true">{{ personal|length }}</span>
+
+<select id="turno-guardia" name="guardia_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona un guardia…</option>
+  {% for g in guardias %}
+  <option value="{{ g.id }}">{{ g.get_full_name|default:g.username }} (@{{ g.username }})</option>
+  {% endfor %}
+</select>
+
+<select id="editar-turno-guardia" name="guardia_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona un guardia…</option>
+  {% for g in guardias %}
+  <option value="{{ g.id }}">{{ g.get_full_name|default:g.username }} (@{{ g.username }})</option>
+  {% endfor %}
+</select>
+{% endif %}

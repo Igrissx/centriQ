@@ -1,0 +1,1069 @@
+{% extends "base.html" %}
+
+{% block titulo %}Gestión de Empresa — CentriQ{% endblock %}
+{% block barra_titulo %}Gestión Operativa de Empresa{% endblock %}
+
+{% block contenido %}
+<section class="pagina-encabezado">
+  <div>
+    <h1 class="pagina-encabezado__titulo">Gestión de Empresa</h1>
+    <p class="pagina-encabezado__subtitulo">
+      Administra tus instalaciones, puntos de control QR firmados, equipo operativo y programación de turnos.
+    </p>
+  </div>
+  <div class="pagina-encabezado__acciones">
+    <span id="indicador-gestion" class="htmx-indicator">
+      <span class="spinner" aria-hidden="true"></span>
+      Guardando cambios…
+    </span>
+    <a href="/panel/etiquetas-qr/" class="btn btn-secundario">
+      Imprimir etiquetas QR
+    </a>
+    <button type="button" class="btn btn-primario" data-abrir-modal="modal-crear-instalacion">
+      + Nueva instalación
+    </button>
+  </div>
+</section>
+
+<!-- KPIs de Capacidad Contratada y Operación -->
+<section class="grid-kpis" aria-label="Resumen de recursos de la empresa">
+  <article class="tarjeta-kpi tarjeta-kpi--destacada">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Instalaciones</span>
+      <span class="badge badge--info">Activas / Límite</span>
+    </div>
+    <div class="tarjeta-kpi__valor">
+      {{ resumen.instalaciones_activas|default:0 }} / {{ resumen.max_instalaciones|default:0 }}
+    </div>
+    <div class="tarjeta-kpi__pie">Recintos habilitados según tu plan vigente</div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--ok">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Puntos QR</span>
+      <span class="badge badge--ok"><span class="badge__punto"></span>HMAC-SHA256</span>
+    </div>
+    <div class="tarjeta-kpi__valor">
+      {{ resumen.puntos_activos|default:0 }} / {{ resumen.max_puntos_control|default:0 }}
+    </div>
+    <div class="tarjeta-kpi__pie">Puntos de control activos con firma criptográfica</div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--alerta">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Guardias</span>
+      <span class="badge badge--alerta"><span class="badge__punto"></span>Terreno</span>
+    </div>
+    <div class="tarjeta-kpi__valor">
+      {{ resumen.guardias_activos|default:0 }} / {{ resumen.max_guardias|default:0 }}
+    </div>
+    <div class="tarjeta-kpi__pie">Guardias activos habilitados para PWA Offline</div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--ok">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Turnos vigentes</span>
+      <span class="badge badge--ok"><span class="badge__punto"></span>Operando</span>
+    </div>
+    <div class="tarjeta-kpi__valor">{{ resumen.turnos_vigentes|default:0 }}</div>
+    <div class="tarjeta-kpi__pie">Turnos programados o en curso</div>
+  </article>
+</section>
+
+<!-- Pestañas de Gestión Operativa -->
+<nav class="tabs-superadmin" role="tablist" aria-label="Secciones de gestión operativa">
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-instalaciones"
+    class="tab-superadmin activo"
+    aria-selected="true"
+    aria-controls="panel-tab-instalaciones"
+    data-tab-target="panel-tab-instalaciones"
+  >
+    Instalaciones
+    <span id="contador-tab-instalaciones" class="tab-superadmin__contador">{{ instalaciones|length }}</span>
+  </button>
+
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-puntos"
+    class="tab-superadmin"
+    aria-selected="false"
+    aria-controls="panel-tab-puntos"
+    data-tab-target="panel-tab-puntos"
+  >
+    Puntos QR
+    <span id="contador-tab-puntos" class="tab-superadmin__contador">{{ puntos|length }}</span>
+  </button>
+
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-personal"
+    class="tab-superadmin"
+    aria-selected="false"
+    aria-controls="panel-tab-personal"
+    data-tab-target="panel-tab-personal"
+  >
+    Equipo
+    <span id="contador-tab-personal" class="tab-superadmin__contador">{{ personal|length }}</span>
+  </button>
+
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-turnos"
+    class="tab-superadmin"
+    aria-selected="false"
+    aria-controls="panel-tab-turnos"
+    data-tab-target="panel-tab-turnos"
+  >
+    Turnos
+    <span id="contador-tab-turnos" class="tab-superadmin__contador">{{ turnos|length }}</span>
+  </button>
+</nav>
+
+<!-- Pestaña 1: Instalaciones -->
+<section
+  id="panel-tab-instalaciones"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-instalaciones"
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Instalaciones custodiadas</h2>
+    <button type="button" class="btn btn-primario" data-abrir-modal="modal-crear-instalacion">
+      + Nueva instalación
+    </button>
+  </div>
+  <div id="contenedor-tabla-instalaciones">
+    {% include "panel/parciales/tabla_instalaciones.html" %}
+  </div>
+</section>
+
+<!-- Pestaña 2: Puntos QR -->
+<section
+  id="panel-tab-puntos"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-puntos"
+  hidden
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Puntos de control QR</h2>
+    <button type="button" class="btn btn-primario" data-abrir-modal="modal-crear-punto">
+      + Nuevo punto QR
+    </button>
+  </div>
+  <div id="contenedor-tabla-puntos">
+    {% include "panel/parciales/tabla_puntos.html" %}
+  </div>
+</section>
+
+<!-- Pestaña 3: Equipo -->
+<section
+  id="panel-tab-personal"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-personal"
+  hidden
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Equipo operativo (Guardias y Supervisores)</h2>
+    <button type="button" class="btn btn-primario" data-abrir-modal="modal-crear-personal">
+      + Nuevo integrante
+    </button>
+  </div>
+  <div id="contenedor-tabla-personal">
+    {% include "panel/parciales/tabla_personal.html" %}
+  </div>
+</section>
+
+<!-- Pestaña 4: Turnos -->
+<section
+  id="panel-tab-turnos"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-turnos"
+  hidden
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Programación de turnos</h2>
+    <button type="button" class="btn btn-primario" data-abrir-modal="modal-crear-turno">
+      + Nuevo turno
+    </button>
+  </div>
+  <div id="contenedor-tabla-turnos">
+    {% include "panel/parciales/tabla_turnos.html" %}
+  </div>
+</section>
+
+<!-- ========================================================================
+     MODALES NATIVOS (<dialog class="modal-centriq">) — CREAR Y EDITAR
+     ======================================================================== -->
+
+<!-- 1. Crear Instalación -->
+<dialog id="modal-crear-instalacion" class="modal-centriq" aria-labelledby="titulo-modal-crear-instalacion">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-crear-instalacion" class="modal-centriq__titulo">Nueva instalación</h3>
+      <p class="modal-centriq__subtitulo">Registra un recinto físico con su geocerca y tolerancia de atraso.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-crear-instalacion" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    class="modal-centriq__cuerpo"
+    hx-post="/panel/gestion/instalaciones/crear/"
+    hx-target="#contenedor-tabla-instalaciones"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="inst-codigo" class="campo-etiqueta">Código interno *</label>
+        <input type="text" id="inst-codigo" name="codigo" class="campo-control texto-mono" placeholder="Ej. BOD-NORTE" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-nombre" class="campo-etiqueta">Nombre de la instalación *</label>
+        <input type="text" id="inst-nombre" name="nombre" class="campo-control" placeholder="Ej. Bodega Norte" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-radio" class="campo-etiqueta">Radio geocerca (m)</label>
+        <input type="number" id="inst-radio" name="radio_geocerca_metros" value="150" min="10" max="5000" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-tolerancia" class="campo-etiqueta">Tolerancia atraso (min)</label>
+        <input type="number" id="inst-tolerancia" name="tolerancia_atraso_minutos" value="15" min="1" max="120" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-frecuencia" class="campo-etiqueta">Frecuencia de rondas</label>
+        <select id="inst-frecuencia" name="frecuencia_ronda_minutos" class="campo-control">
+          <option value="30">Cada 30 minutos</option>
+          <option value="60" selected>Cada 1 hora</option>
+          <option value="120">Cada 2 horas</option>
+          <option value="180">Cada 3 horas</option>
+          <option value="240">Cada 4 horas</option>
+          <option value="0">Libre sin frecuencia fija</option>
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-sin-desde" class="campo-etiqueta">Sin rondas desde (opcional)</label>
+        <input type="time" id="inst-sin-desde" name="sin_rondas_desde" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-sin-hasta" class="campo-etiqueta">Sin rondas hasta (opcional)</label>
+        <input type="time" id="inst-sin-hasta" name="sin_rondas_hasta" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-lat" class="campo-etiqueta">Latitud referencia</label>
+        <input type="number" step="0.000001" id="inst-lat" name="latitud_referencia" class="campo-control texto-mono" placeholder="-33.448890">
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-lng" class="campo-etiqueta">Longitud referencia</label>
+        <input type="number" step="0.000001" id="inst-lng" name="longitud_referencia" class="campo-control texto-mono" placeholder="-70.669265">
+      </div>
+      <div class="campo-grupo">
+        <label for="inst-cantidad-qr" class="campo-etiqueta">Cantidad de puntos QR a generar ahora</label>
+        <input type="number" id="inst-cantidad-qr" name="cantidad_qr_inicial" min="0" max="100" value="0" class="campo-control">
+        <span class="celda-secundaria">Ej. escribe 10 para crear QR-01 al QR-10 automáticamente</span>
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="inst-direccion" class="campo-etiqueta">Dirección</label>
+        <input type="text" id="inst-direccion" name="direccion" class="campo-control" placeholder="Av. Principal 1234, Comuna">
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-instalacion">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar instalación</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 2. Editar Instalación -->
+<dialog id="modal-editar-instalacion" class="modal-centriq" aria-labelledby="titulo-modal-editar-instalacion">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-instalacion" class="modal-centriq__titulo">Editar instalación</h3>
+      <p class="modal-centriq__subtitulo">Actualiza los datos, geocerca o estado de la instalación.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-editar-instalacion" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    id="form-editar-instalacion"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-instalaciones"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="editar-inst-codigo" class="campo-etiqueta">Código interno *</label>
+        <input type="text" id="editar-inst-codigo" name="codigo" class="campo-control texto-mono" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-nombre" class="campo-etiqueta">Nombre de la instalación *</label>
+        <input type="text" id="editar-inst-nombre" name="nombre" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-radio" class="campo-etiqueta">Radio geocerca (m)</label>
+        <input type="number" id="editar-inst-radio" name="radio_geocerca_metros" min="10" max="5000" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-tolerancia" class="campo-etiqueta">Tolerancia atraso (min)</label>
+        <input type="number" id="editar-inst-tolerancia" name="tolerancia_atraso_minutos" min="1" max="120" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-frecuencia" class="campo-etiqueta">Frecuencia de rondas</label>
+        <select id="editar-inst-frecuencia" name="frecuencia_ronda_minutos" class="campo-control">
+          <option value="30">Cada 30 minutos</option>
+          <option value="60">Cada 1 hora</option>
+          <option value="120">Cada 2 horas</option>
+          <option value="180">Cada 3 horas</option>
+          <option value="240">Cada 4 horas</option>
+          <option value="0">Libre sin frecuencia fija</option>
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-sin-desde" class="campo-etiqueta">Sin rondas desde (opcional)</label>
+        <input type="time" id="editar-inst-sin-desde" name="sin_rondas_desde" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-sin-hasta" class="campo-etiqueta">Sin rondas hasta (opcional)</label>
+        <input type="time" id="editar-inst-sin-hasta" name="sin_rondas_hasta" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-lat" class="campo-etiqueta">Latitud referencia</label>
+        <input type="number" step="0.000001" id="editar-inst-lat" name="latitud_referencia" class="campo-control texto-mono">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-inst-lng" class="campo-etiqueta">Longitud referencia</label>
+        <input type="number" step="0.000001" id="editar-inst-lng" name="longitud_referencia" class="campo-control texto-mono">
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="editar-inst-direccion" class="campo-etiqueta">Dirección</label>
+        <input type="text" id="editar-inst-direccion" name="direccion" class="campo-control">
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" id="editar-inst-activa" name="activa" value="true">
+          <span>Instalación activa para rondas y turnos</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-instalacion">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 3. Crear Punto(s) QR (Individual o en Lote) -->
+<dialog id="modal-crear-punto" class="modal-centriq modal-centriq--ancho" aria-labelledby="titulo-modal-crear-punto">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-crear-punto" class="modal-centriq__titulo">Nuevos puntos de control QR</h3>
+      <p class="modal-centriq__subtitulo">Agrega uno o varios puntos para la misma instalación. Cada punto se firmará automáticamente.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-crear-punto" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    id="form-crear-puntos-lote"
+    class="modal-centriq__cuerpo"
+    hx-post="/panel/gestion/puntos/crear/"
+    hx-target="#contenedor-tabla-puntos"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <input type="hidden" id="input-puntos-lote-json" name="puntos_lote_json" value="">
+
+    <div class="lote-cabecera-instalacion">
+      <div class="campo-grupo">
+        <label for="punto-instalacion" class="campo-etiqueta">Instalación *</label>
+        <select id="punto-instalacion" name="instalacion_id" class="campo-control" required>
+          <option value="">Selecciona una instalación…</option>
+          {% for inst in instalaciones %}
+          {% if inst.activa %}
+          <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </div>
+      <button type="button" id="btn-agregar-fila-punto" class="btn btn-secundario btn-sin-salto">
+        + Agregar otro punto
+      </button>
+    </div>
+
+    <div id="lista-puntos-lote" class="lista-puntos-lote">
+      <div class="fila-punto-lote" data-fila-punto>
+        <div class="fila-punto-lote__barra">
+          <span class="fila-punto-lote__titulo">Punto #<span data-numero-fila>1</span></span>
+          <button type="button" class="btn-quitar-fila" data-quitar-fila-punto aria-label="Quitar punto" hidden>&times;</button>
+        </div>
+        <div class="grid-formulario">
+          <div class="campo-grupo">
+            <label class="campo-etiqueta">Código del punto *</label>
+            <input type="text" data-campo="codigo_interno" class="campo-control texto-mono" placeholder="Ej. QR-01" required>
+          </div>
+          <div class="campo-grupo">
+            <label class="campo-etiqueta">Nombre del punto *</label>
+            <input type="text" data-campo="nombre" class="campo-control" placeholder="Ej. Acceso Portón Norte" required>
+          </div>
+          <div class="campo-grupo">
+            <label class="campo-etiqueta">Orden en ronda</label>
+            <input type="number" data-campo="orden_secuencial" value="1" min="1" max="500" class="campo-control" required>
+          </div>
+          <div class="campo-grupo">
+            <label class="campo-etiqueta">Detalle de ubicación</label>
+            <input type="text" data-campo="ubicacion_detalle" class="campo-control" placeholder="Ej. Pilar derecho acceso">
+          </div>
+          <div class="campo-grupo">
+            <label class="campo-etiqueta">Latitud</label>
+            <input type="number" step="0.000001" data-campo="latitud" class="campo-control texto-mono" placeholder="-33.448890">
+          </div>
+          <div class="campo-grupo">
+            <label class="campo-etiqueta">Longitud</label>
+            <input type="number" step="0.000001" data-campo="longitud" class="campo-control texto-mono" placeholder="-70.669265">
+          </div>
+          <div class="campo-grupo campo-grupo--completo">
+            <label class="campo-checkbox">
+              <input type="checkbox" data-campo="requiere_foto">
+              <span>Exigir evidencia fotográfica al escanear este punto</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-punto">Cancelar</button>
+      <button type="submit" id="btn-guardar-puntos-lote" class="btn btn-primario">Crear 1 punto QR</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 4. Editar Punto QR -->
+<dialog id="modal-editar-punto" class="modal-centriq" aria-labelledby="titulo-modal-editar-punto">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-punto" class="modal-centriq__titulo">Editar punto de control QR</h3>
+      <p class="modal-centriq__subtitulo">Actualiza ubicación, orden secuencial o requisitos de evidencia.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-editar-punto" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    id="form-editar-punto"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-puntos"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="editar-punto-instalacion" class="campo-etiqueta">Instalación *</label>
+        <select id="editar-punto-instalacion" name="instalacion_id" class="campo-control" required>
+          <option value="">Selecciona una instalación…</option>
+          {% for inst in instalaciones %}
+          <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-punto-codigo" class="campo-etiqueta">Código del punto *</label>
+        <input type="text" id="editar-punto-codigo" name="codigo_interno" class="campo-control texto-mono" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-punto-orden" class="campo-etiqueta">Orden en ronda</label>
+        <input type="number" id="editar-punto-orden" name="orden_secuencial" min="1" max="500" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-punto-nombre" class="campo-etiqueta">Nombre del punto *</label>
+        <input type="text" id="editar-punto-nombre" name="nombre" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-punto-lat" class="campo-etiqueta">Latitud</label>
+        <input type="number" step="0.000001" id="editar-punto-lat" name="latitud" class="campo-control texto-mono">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-punto-lng" class="campo-etiqueta">Longitud</label>
+        <input type="number" step="0.000001" id="editar-punto-lng" name="longitud" class="campo-control texto-mono">
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="editar-punto-ubicacion" class="campo-etiqueta">Detalle de ubicación</label>
+        <input type="text" id="editar-punto-ubicacion" name="ubicacion_detalle" class="campo-control">
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" id="editar-punto-foto" name="requiere_foto" value="true">
+          <span>Exigir evidencia fotográfica al escanear este punto</span>
+        </label>
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" id="editar-punto-activo" name="activo" value="true">
+          <span>Punto de control activo</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-punto">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 5. Crear Personal (Guardia / Supervisor) -->
+<dialog id="modal-crear-personal" class="modal-centriq" aria-labelledby="titulo-modal-crear-personal">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-crear-personal" class="modal-centriq__titulo">Nuevo integrante del equipo</h3>
+      <p class="modal-centriq__subtitulo">Crea una cuenta operativa de Guardia o Supervisor para tu empresa.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-crear-personal" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    class="modal-centriq__cuerpo"
+    hx-post="/panel/gestion/personal/crear/"
+    hx-target="#contenedor-tabla-personal"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="personal-username" class="campo-etiqueta">Usuario *</label>
+        <input type="text" id="personal-username" name="username" class="campo-control texto-mono" autocomplete="off" placeholder="ej. guardia.norte" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-rol" class="campo-etiqueta">Rol *</label>
+        <select id="personal-rol" name="rol" class="campo-control" required>
+          <option value="GUARDIA" selected>Guardia</option>
+          <option value="SUPERVISOR">Supervisor</option>
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-password" class="campo-etiqueta">Contraseña (mín. 10 caracteres) *</label>
+        <input type="password" id="personal-password" name="password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="••••••••••" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-first-name" class="campo-etiqueta">Nombre</label>
+        <input type="text" id="personal-first-name" name="first_name" class="campo-control" placeholder="Ej. Marcos">
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-last-name" class="campo-etiqueta">Apellido</label>
+        <input type="text" id="personal-last-name" name="last_name" class="campo-control" placeholder="Ej. Rojas">
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-rut" class="campo-etiqueta">RUT / Documento</label>
+        <input type="text" id="personal-rut" name="rut_documento" class="campo-control texto-mono" placeholder="18.123.456-7">
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-telefono" class="campo-etiqueta">Teléfono</label>
+        <input type="text" id="personal-telefono" name="telefono" class="campo-control" placeholder="+56 9 1234 5678">
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-email" class="campo-etiqueta">Correo electrónico</label>
+        <input type="email" id="personal-email" name="email" class="campo-control" placeholder="usuario@empresa.cl">
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <span class="campo-etiqueta">Instalaciones asignadas (opcional)</span>
+        <div id="contenedor-check-instalaciones-crear" class="lista-limites">
+          {% for inst in instalaciones %}
+          {% if inst.activa %}
+          <label class="campo-checkbox pildora-limite">
+            <input type="checkbox" name="instalaciones_ids" value="{{ inst.id }}">
+            <span>{{ inst.nombre }} ({{ inst.codigo }})</span>
+          </label>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <span class="celda-secundaria">Si no marcas ninguna, podrá operar en todas las instalaciones activas de la empresa.</span>
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-personal">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Crear integrante</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 6. Editar Personal -->
+<dialog id="modal-editar-personal" class="modal-centriq" aria-labelledby="titulo-modal-editar-personal">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-personal" class="modal-centriq__titulo">Editar integrante</h3>
+      <p class="modal-centriq__subtitulo">Actualiza datos de contacto, rol, estado o restablece su contraseña.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-editar-personal" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    id="form-editar-personal"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-personal"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="editar-personal-username" class="campo-etiqueta">Usuario</label>
+        <input type="text" id="editar-personal-username" class="campo-control texto-mono" readonly disabled>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-rol" class="campo-etiqueta">Rol *</label>
+        <select id="editar-personal-rol" name="rol" class="campo-control" required>
+          <option value="GUARDIA">Guardia</option>
+          <option value="SUPERVISOR">Supervisor</option>
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-password" class="campo-etiqueta">Nueva contraseña (opcional, mín. 10)</label>
+        <input type="password" id="editar-personal-password" name="nueva_password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="Dejar vacío para mantener">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-first-name" class="campo-etiqueta">Nombre</label>
+        <input type="text" id="editar-personal-first-name" name="first_name" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-last-name" class="campo-etiqueta">Apellido</label>
+        <input type="text" id="editar-personal-last-name" name="last_name" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-rut" class="campo-etiqueta">RUT / Documento</label>
+        <input type="text" id="editar-personal-rut" name="rut_documento" class="campo-control texto-mono">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-telefono" class="campo-etiqueta">Teléfono</label>
+        <input type="text" id="editar-personal-telefono" name="telefono" class="campo-control">
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-email" class="campo-etiqueta">Correo electrónico</label>
+        <input type="email" id="editar-personal-email" name="email" class="campo-control">
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <span class="campo-etiqueta">Instalaciones asignadas (opcional)</span>
+        <div id="contenedor-check-instalaciones-editar" class="lista-limites">
+          {% for inst in instalaciones %}
+          {% if inst.activa %}
+          <label class="campo-checkbox pildora-limite">
+            <input type="checkbox" name="instalaciones_ids" value="{{ inst.id }}">
+            <span>{{ inst.nombre }} ({{ inst.codigo }})</span>
+          </label>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <span class="celda-secundaria">Si no marcas ninguna, podrá operar en todas las instalaciones activas de la empresa.</span>
+      </div>
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" id="editar-personal-activo" name="is_active" value="true">
+          <span>Usuario activo (puede iniciar sesión)</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-personal">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 7. Crear Turno -->
+<dialog id="modal-crear-turno" class="modal-centriq" aria-labelledby="titulo-modal-crear-turno">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-crear-turno" class="modal-centriq__titulo">Programar nuevo turno</h3>
+      <p class="modal-centriq__subtitulo">Asigna un guardia a una instalación con su ventana horaria e intervalo de rondas.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-crear-turno" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    class="modal-centriq__cuerpo"
+    hx-post="/panel/gestion/turnos/crear/"
+    hx-target="#contenedor-tabla-turnos"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="turno-instalacion" class="campo-etiqueta">Instalación *</label>
+        <select id="turno-instalacion" name="instalacion_id" class="campo-control" required>
+          <option value="">Selecciona una instalación…</option>
+          {% for inst in instalaciones %}
+          {% if inst.activa %}
+          <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="turno-guardia" class="campo-etiqueta">Guardia asignado *</label>
+        <select id="turno-guardia" name="guardia_id" class="campo-control" required>
+          <option value="">Selecciona un guardia…</option>
+          {% for g in guardias %}
+          <option value="{{ g.id }}">{{ g.get_full_name|default:g.username }} (@{{ g.username }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="turno-estado" class="campo-etiqueta">Estado inicial</label>
+        <select id="turno-estado" name="estado" class="campo-control">
+          <option value="PROGRAMADO" selected>Programado</option>
+          <option value="EN_CURSO">En curso</option>
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="turno-inicio" class="campo-etiqueta">Inicio programado *</label>
+        <input type="datetime-local" id="turno-inicio" name="inicio_programado" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="turno-fin" class="campo-etiqueta">Fin programado *</label>
+        <input type="datetime-local" id="turno-fin" name="fin_programado" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="turno-intervalo" class="campo-etiqueta">Intervalo rondas (min) *</label>
+        <input type="number" id="turno-intervalo" name="intervalo_ronda_minutos" value="60" min="5" max="480" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="turno-tolerancia" class="campo-etiqueta">Tolerancia atraso (min) *</label>
+        <input type="number" id="turno-tolerancia" name="tolerancia_atraso_minutos" value="15" min="1" max="120" class="campo-control" required>
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-turno">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar turno</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 8. Editar Turno -->
+<dialog id="modal-editar-turno" class="modal-centriq" aria-labelledby="titulo-modal-editar-turno">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-turno" class="modal-centriq__titulo">Editar turno</h3>
+      <p class="modal-centriq__subtitulo">Reasigna guardia, horario, intervalo de rondas o estado del turno.</p>
+    </div>
+    <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-editar-turno" aria-label="Cerrar modal">&times;</button>
+  </div>
+  <form
+    id="form-editar-turno"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-turnos"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-gestion"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="editar-turno-instalacion" class="campo-etiqueta">Instalación *</label>
+        <select id="editar-turno-instalacion" name="instalacion_id" class="campo-control" required>
+          <option value="">Selecciona una instalación…</option>
+          {% for inst in instalaciones %}
+          <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-turno-guardia" class="campo-etiqueta">Guardia asignado *</label>
+        <select id="editar-turno-guardia" name="guardia_id" class="campo-control" required>
+          <option value="">Selecciona un guardia…</option>
+          {% for g in guardias %}
+          <option value="{{ g.id }}">{{ g.get_full_name|default:g.username }} (@{{ g.username }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-turno-estado" class="campo-etiqueta">Estado *</label>
+        <select id="editar-turno-estado" name="estado" class="campo-control" required>
+          <option value="PROGRAMADO">Programado</option>
+          <option value="EN_CURSO">En curso</option>
+          <option value="FINALIZADO">Finalizado</option>
+          <option value="CANCELADO">Cancelado</option>
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-turno-inicio" class="campo-etiqueta">Inicio programado *</label>
+        <input type="datetime-local" id="editar-turno-inicio" name="inicio_programado" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-turno-fin" class="campo-etiqueta">Fin programado *</label>
+        <input type="datetime-local" id="editar-turno-fin" name="fin_programado" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-turno-intervalo" class="campo-etiqueta">Intervalo rondas (min) *</label>
+        <input type="number" id="editar-turno-intervalo" name="intervalo_ronda_minutos" min="5" max="480" class="campo-control" required>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-turno-tolerancia" class="campo-etiqueta">Tolerancia atraso (min) *</label>
+        <input type="number" id="editar-turno-tolerancia" name="tolerancia_atraso_minutos" min="1" max="120" class="campo-control" required>
+      </div>
+    </div>
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-turno">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+  (function () {
+    "use strict";
+
+    function activarTab(panelId) {
+      var botones = document.querySelectorAll("[data-tab-target]");
+      botones.forEach(function (btn) {
+        var objetivo = btn.getAttribute("data-tab-target");
+        var activo = objetivo === panelId;
+        btn.classList.toggle("activo", activo);
+        btn.setAttribute("aria-selected", activo ? "true" : "false");
+        var panel = document.getElementById(objetivo);
+        if (panel) {
+          panel.hidden = !activo;
+        }
+      });
+    }
+
+    function abrirModalEdicion(modalId, formId, urlPost) {
+      var modal = document.getElementById(modalId);
+      var form = document.getElementById(formId);
+      if (!modal || !form) return;
+      form.setAttribute("hx-post", urlPost);
+      if (window.htmx) {
+        window.htmx.process(form);
+      }
+      if (typeof modal.showModal === "function") {
+        modal.showModal();
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Alta múltiple de Puntos de Control QR en #modal-crear-punto
+    // ------------------------------------------------------------------
+    var listaPuntosLote = document.getElementById("lista-puntos-lote");
+    var btnAgregarFilaPunto = document.getElementById("btn-agregar-fila-punto");
+    var btnGuardarPuntosLote = document.getElementById("btn-guardar-puntos-lote");
+    var formCrearPuntosLote = document.getElementById("form-crear-puntos-lote");
+    var inputPuntosLoteJson = document.getElementById("input-puntos-lote-json");
+
+    function reenumerarFilasPuntos() {
+      if (!listaPuntosLote) return;
+      var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
+      filas.forEach(function (fila, idx) {
+        var num = fila.querySelector("[data-numero-fila]");
+        if (num) num.textContent = String(idx + 1);
+        var btnQuitar = fila.querySelector("[data-quitar-fila-punto]");
+        if (btnQuitar) btnQuitar.hidden = filas.length <= 1;
+      });
+      if (btnGuardarPuntosLote) {
+        btnGuardarPuntosLote.textContent =
+          filas.length > 1
+            ? "Crear " + filas.length + " puntos QR"
+            : "Crear 1 punto QR";
+      }
+    }
+
+    function reiniciarFilasPuntos() {
+      if (!listaPuntosLote) return;
+      var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
+      for (var i = filas.length - 1; i >= 1; i--) {
+        filas[i].remove();
+      }
+      var primera = listaPuntosLote.querySelector("[data-fila-punto]");
+      if (primera) {
+        var ordenInput = primera.querySelector('[data-campo="orden_secuencial"]');
+        if (ordenInput) ordenInput.value = "1";
+      }
+      reenumerarFilasPuntos();
+    }
+
+    if (btnAgregarFilaPunto && listaPuntosLote) {
+      btnAgregarFilaPunto.addEventListener("click", function () {
+        var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
+        var plantillaFila = filas[0];
+        if (!plantillaFila) return;
+        var siguienteNumero = filas.length + 1;
+        var nuevaFila = plantillaFila.cloneNode(true);
+        nuevaFila.querySelectorAll("input").forEach(function (inp) {
+          if (inp.type === "checkbox") {
+            inp.checked = false;
+          } else if (inp.getAttribute("data-campo") === "orden_secuencial") {
+            inp.value = String(siguienteNumero);
+          } else {
+            inp.value = "";
+            if (inp.getAttribute("data-campo") === "codigo_interno") {
+              inp.placeholder = "Ej. QR-" + String(siguienteNumero).padStart(2, "0");
+            }
+          }
+        });
+        listaPuntosLote.appendChild(nuevaFila);
+        reenumerarFilasPuntos();
+        var primerCampo = nuevaFila.querySelector('[data-campo="codigo_interno"]');
+        if (primerCampo) primerCampo.focus();
+      });
+    }
+
+    if (formCrearPuntosLote && listaPuntosLote && inputPuntosLoteJson) {
+      formCrearPuntosLote.addEventListener("htmx:configRequest", function (evento) {
+        var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
+        var lote = [];
+        filas.forEach(function (fila, idx) {
+          var leer = function (campo) {
+            var el = fila.querySelector('[data-campo="' + campo + '"]');
+            if (!el) return "";
+            return el.type === "checkbox" ? el.checked : el.value.trim();
+          };
+          lote.push({
+            codigo_interno: leer("codigo_interno"),
+            nombre: leer("nombre"),
+            orden_secuencial: leer("orden_secuencial") || String(idx + 1),
+            ubicacion_detalle: leer("ubicacion_detalle"),
+            latitud: leer("latitud"),
+            longitud: leer("longitud"),
+            requiere_foto: Boolean(leer("requiere_foto")),
+          });
+        });
+        var serializado = JSON.stringify(lote);
+        inputPuntosLoteJson.value = serializado;
+        if (evento.detail && evento.detail.parameters) {
+          evento.detail.parameters.puntos_lote_json = serializado;
+        }
+      });
+    }
+
+    document.addEventListener("click", function (evento) {
+      var quitarFilaBtn = evento.target.closest("[data-quitar-fila-punto]");
+      if (quitarFilaBtn && listaPuntosLote) {
+        var filaQuitar = quitarFilaBtn.closest("[data-fila-punto]");
+        if (filaQuitar && listaPuntosLote.querySelectorAll("[data-fila-punto]").length > 1) {
+          filaQuitar.remove();
+          reenumerarFilasPuntos();
+        }
+        return;
+      }
+
+      var tabBtn = evento.target.closest("[data-tab-target]");
+      if (tabBtn) {
+        activarTab(tabBtn.getAttribute("data-tab-target"));
+        return;
+      }
+
+      var abrirModalBtn = evento.target.closest("[data-abrir-modal]");
+      if (abrirModalBtn) {
+        var modalAbrir = document.getElementById(abrirModalBtn.getAttribute("data-abrir-modal"));
+        if (modalAbrir && typeof modalAbrir.showModal === "function") {
+          modalAbrir.showModal();
+        }
+        return;
+      }
+
+      var editarInstBtn = evento.target.closest("[data-editar-instalacion]");
+      if (editarInstBtn) {
+        var instId = editarInstBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-inst-codigo").value = editarInstBtn.getAttribute("data-codigo") || "";
+        document.getElementById("editar-inst-nombre").value = editarInstBtn.getAttribute("data-nombre") || "";
+        document.getElementById("editar-inst-direccion").value = editarInstBtn.getAttribute("data-direccion") || "";
+        document.getElementById("editar-inst-lat").value = editarInstBtn.getAttribute("data-latitud") || "";
+        document.getElementById("editar-inst-lng").value = editarInstBtn.getAttribute("data-longitud") || "";
+        document.getElementById("editar-inst-radio").value = editarInstBtn.getAttribute("data-radio") || "150";
+        document.getElementById("editar-inst-tolerancia").value = editarInstBtn.getAttribute("data-tolerancia") || "15";
+        document.getElementById("editar-inst-frecuencia").value = editarInstBtn.getAttribute("data-frecuencia") || "60";
+        document.getElementById("editar-inst-sin-desde").value = editarInstBtn.getAttribute("data-sin-rondas-desde") || "";
+        document.getElementById("editar-inst-sin-hasta").value = editarInstBtn.getAttribute("data-sin-rondas-hasta") || "";
+        document.getElementById("editar-inst-activa").checked = editarInstBtn.getAttribute("data-activa") === "true";
+        abrirModalEdicion("modal-editar-instalacion", "form-editar-instalacion", "/panel/gestion/instalaciones/" + instId + "/editar/");
+        return;
+      }
+
+      var editarPuntoBtn = evento.target.closest("[data-editar-punto]");
+      if (editarPuntoBtn) {
+        var ptoId = editarPuntoBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-punto-instalacion").value = editarPuntoBtn.getAttribute("data-instalacion-id") || "";
+        document.getElementById("editar-punto-codigo").value = editarPuntoBtn.getAttribute("data-codigo") || "";
+        document.getElementById("editar-punto-nombre").value = editarPuntoBtn.getAttribute("data-nombre") || "";
+        document.getElementById("editar-punto-ubicacion").value = editarPuntoBtn.getAttribute("data-ubicacion") || "";
+        document.getElementById("editar-punto-orden").value = editarPuntoBtn.getAttribute("data-orden") || "1";
+        document.getElementById("editar-punto-lat").value = editarPuntoBtn.getAttribute("data-latitud") || "";
+        document.getElementById("editar-punto-lng").value = editarPuntoBtn.getAttribute("data-longitud") || "";
+        document.getElementById("editar-punto-foto").checked = editarPuntoBtn.getAttribute("data-requiere-foto") === "true";
+        document.getElementById("editar-punto-activo").checked = editarPuntoBtn.getAttribute("data-activo") === "true";
+        abrirModalEdicion("modal-editar-punto", "form-editar-punto", "/panel/gestion/puntos/" + ptoId + "/editar/");
+        return;
+      }
+
+      var editarPersBtn = evento.target.closest("[data-editar-personal]");
+      if (editarPersBtn) {
+        var usrId = editarPersBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-personal-username").value = editarPersBtn.getAttribute("data-username") || "";
+        document.getElementById("editar-personal-first-name").value = editarPersBtn.getAttribute("data-first-name") || "";
+        document.getElementById("editar-personal-last-name").value = editarPersBtn.getAttribute("data-last-name") || "";
+        document.getElementById("editar-personal-rol").value = editarPersBtn.getAttribute("data-rol") || "GUARDIA";
+        document.getElementById("editar-personal-rut").value = editarPersBtn.getAttribute("data-rut") || "";
+        document.getElementById("editar-personal-telefono").value = editarPersBtn.getAttribute("data-telefono") || "";
+        document.getElementById("editar-personal-email").value = editarPersBtn.getAttribute("data-email") || "";
+        document.getElementById("editar-personal-password").value = "";
+        document.getElementById("editar-personal-activo").checked = editarPersBtn.getAttribute("data-activo") === "true";
+        var rawIds = (editarPersBtn.getAttribute("data-instalaciones-ids") || "").split(",").filter(Boolean);
+        var idsSet = new Set(rawIds);
+        document.querySelectorAll("#contenedor-check-instalaciones-editar input[name='instalaciones_ids']").forEach(function (cb) {
+          cb.checked = idsSet.has(cb.value);
+        });
+        abrirModalEdicion("modal-editar-personal", "form-editar-personal", "/panel/gestion/personal/" + usrId + "/editar/");
+        return;
+      }
+
+      var editarTurnoBtn = evento.target.closest("[data-editar-turno]");
+      if (editarTurnoBtn) {
+        var turId = editarTurnoBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-turno-instalacion").value = editarTurnoBtn.getAttribute("data-instalacion-id") || "";
+        document.getElementById("editar-turno-guardia").value = editarTurnoBtn.getAttribute("data-guardia-id") || "";
+        document.getElementById("editar-turno-inicio").value = editarTurnoBtn.getAttribute("data-inicio") || "";
+        document.getElementById("editar-turno-fin").value = editarTurnoBtn.getAttribute("data-fin") || "";
+        document.getElementById("editar-turno-intervalo").value = editarTurnoBtn.getAttribute("data-intervalo") || "60";
+        document.getElementById("editar-turno-tolerancia").value = editarTurnoBtn.getAttribute("data-tolerancia") || "15";
+        document.getElementById("editar-turno-estado").value = editarTurnoBtn.getAttribute("data-estado") || "PROGRAMADO";
+        abrirModalEdicion("modal-editar-turno", "form-editar-turno", "/panel/gestion/turnos/" + turId + "/editar/");
+        return;
+      }
+
+      var cerrarModalBtn = evento.target.closest("[data-cerrar-modal]");
+      if (cerrarModalBtn) {
+        var modalCerrar = document.getElementById(cerrarModalBtn.getAttribute("data-cerrar-modal"));
+        if (modalCerrar && typeof modalCerrar.close === "function") {
+          modalCerrar.close();
+        }
+        return;
+      }
+
+      if (evento.target.matches("dialog.modal-centriq")) {
+        evento.target.close();
+      }
+    });
+
+    document.addEventListener("htmx:afterRequest", function (evento) {
+      if (!evento.detail || !evento.detail.successful) return;
+      var elemento = evento.detail.elt || evento.target;
+      if (!elemento || elemento.tagName !== "FORM") return;
+      var modal = elemento.closest("dialog.modal-centriq");
+      if (modal && typeof modal.close === "function") {
+        elemento.reset();
+        if (elemento.id === "form-crear-puntos-lote") {
+          reiniciarFilasPuntos();
+        }
+        modal.close();
+      }
+    });
+  })();
+</script>
+{% endblock %}

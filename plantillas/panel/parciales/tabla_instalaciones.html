@@ -1,0 +1,154 @@
+{% if instalaciones %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Código</th>
+        <th>Instalación</th>
+        <th>Frecuencia / Geocerca</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for inst in instalaciones %}
+      <tr>
+        <td>
+          <span class="texto-mono celda-principal">{{ inst.codigo }}</span>
+        </td>
+        <td>
+          <div class="celda-principal">{{ inst.nombre }}</div>
+          {% if inst.direccion %}
+          <div class="celda-secundaria">{{ inst.direccion }}</div>
+          {% endif %}
+        </td>
+        <td>
+          <div class="lista-limites">
+            {% if inst.frecuencia_ronda_minutos %}
+              <span class="pildora-limite">Cada <strong>{{ inst.frecuencia_ronda_minutos }} min</strong></span>
+            {% else %}
+              <span class="pildora-limite"><strong>Libre</strong></span>
+            {% endif %}
+            {% if inst.sin_rondas_desde and inst.sin_rondas_hasta %}
+              <span class="pildora-limite">Pausa <strong>{{ inst.sin_rondas_desde|time:"H:i" }}–{{ inst.sin_rondas_hasta|time:"H:i" }}</strong></span>
+            {% endif %}
+            <span class="pildora-limite">Radio: <strong>{{ inst.radio_geocerca_metros }} m</strong></span>
+            <span class="pildora-limite">Tol: <strong>{{ inst.tolerancia_atraso_minutos }} min</strong></span>
+          </div>
+        </td>
+        <td>
+          {% if inst.activa %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>Activa</span>
+          {% else %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>Inactiva</span>
+          {% endif %}
+        </td>
+        <td>
+          <div class="acciones-fila">
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-editar-instalacion
+              data-id="{{ inst.id }}"
+              data-codigo="{{ inst.codigo }}"
+              data-nombre="{{ inst.nombre }}"
+              data-direccion="{{ inst.direccion|default:'' }}"
+              data-latitud="{{ inst.latitud_referencia|default_if_none:'' }}"
+              data-longitud="{{ inst.longitud_referencia|default_if_none:'' }}"
+              data-radio="{{ inst.radio_geocerca_metros }}"
+              data-tolerancia="{{ inst.tolerancia_atraso_minutos }}"
+              data-frecuencia="{{ inst.frecuencia_ronda_minutos|default_if_none:60 }}"
+              data-sin-rondas-desde="{% if inst.sin_rondas_desde %}{{ inst.sin_rondas_desde|time:'H:i' }}{% endif %}"
+              data-sin-rondas-hasta="{% if inst.sin_rondas_hasta %}{{ inst.sin_rondas_hasta|time:'H:i' }}{% endif %}"
+              data-activa="{% if inst.activa %}true{% else %}false{% endif %}"
+            >
+              Editar
+            </button>
+            <a href="/panel/etiquetas-qr/?instalacion={{ inst.id }}" class="btn btn-sm btn-secundario">
+              Etiquetas QR
+            </a>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay instalaciones registradas</div>
+  <p class="estado-vacio__texto">
+    Crea la primera instalación usando <strong>+ Nueva instalación</strong> para luego agregar puntos QR y turnos.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST %}
+<span id="contador-tab-instalaciones" class="tab-superadmin__contador" hx-swap-oob="true">{{ instalaciones|length }}</span>
+
+<select id="punto-instalacion" name="instalacion_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona una instalación…</option>
+  {% for inst in instalaciones %}
+  {% if inst.activa %}
+  <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+  {% endif %}
+  {% endfor %}
+</select>
+
+<select id="editar-punto-instalacion" name="instalacion_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona una instalación…</option>
+  {% for inst in instalaciones %}
+  <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+  {% endfor %}
+</select>
+
+<select id="turno-instalacion" name="instalacion_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona una instalación…</option>
+  {% for inst in instalaciones %}
+  {% if inst.activa %}
+  <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+  {% endif %}
+  {% endfor %}
+</select>
+
+<select id="editar-turno-instalacion" name="instalacion_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona una instalación…</option>
+  {% for inst in instalaciones %}
+  <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+  {% endfor %}
+</select>
+
+<div id="contenedor-check-instalaciones-crear" class="lista-limites" hx-swap-oob="true">
+  {% for inst in instalaciones %}
+  {% if inst.activa %}
+  <label class="campo-checkbox pildora-limite">
+    <input type="checkbox" name="instalaciones_ids" value="{{ inst.id }}">
+    <span>{{ inst.nombre }} ({{ inst.codigo }})</span>
+  </label>
+  {% endif %}
+  {% endfor %}
+</div>
+
+<div id="contenedor-check-instalaciones-editar" class="lista-limites" hx-swap-oob="true">
+  {% for inst in instalaciones %}
+  {% if inst.activa %}
+  <label class="campo-checkbox pildora-limite">
+    <input type="checkbox" name="instalaciones_ids" value="{{ inst.id }}">
+    <span>{{ inst.nombre }} ({{ inst.codigo }})</span>
+  </label>
+  {% endif %}
+  {% endfor %}
+</div>
+
+{% if puntos is not None %}
+<span id="contador-tab-puntos" class="tab-superadmin__contador" hx-swap-oob="true">{{ puntos|length }}</span>
+<div id="contenedor-tabla-puntos" hx-swap-oob="true">
+  {% include "panel/parciales/tabla_puntos.html" with request=None %}
+</div>
+{% endif %}
+{% endif %}

@@ -1,0 +1,663 @@
+/**
+ * Módulo de persistencia local Offline-First en IndexedDB para CentriQ Guardia.
+ *
+ * Seguridad multi-empresa:
+ * - Cada empresa tiene su propia base de datos IndexedDB particionada por `empresa_id`
+ *   (`centriq_guardia_<empresa_id>`), evitando mezcla de datos en dispositivos compartidos.
+ * - `limpiarDatosLocales()` cierra conexiones abiertas, elimina las bases IndexedDB locales
+ *   y depura las claves de sesión/empresa al cerrar sesión.
+ */
+
+const PREFIJO_BD = "centriq_guardia_";
+const VERSION_BD = 1;
+
+const ALMACEN_PRECARGA = "precarga";
+const ALMACEN_COLA = "cola_pendientes";
+const ALMACEN_HISTORIAL = "historial_rondas";
+
+const CLAVE_DISPOSITIVO_ID = "centriq_dispositivo_id";
+const CLAVE_EMPRESA_ACTIVA = "centriq_empresa_activa_id";
+const CLAVE_EMPRESAS_REGISTRADAS = "centriq_empresas_locales";
+
+/** @type {Map<string, IDBDatabase>} */
+const conexionesAbiertas = new Map();
+
+/**
+ * Genera un identificador UUIDv4 criptográficamente seguro.
+ * @returns {string}
+ */
+export function generarUuidV4() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Obtiene o genera un identificador estable para el dispositivo móvil actual.
+ * @returns {string}
+ */
+export function obtenerOGenerarDispositivoId() {
+  try {
+    let id = localStorage.getItem(CLAVE_DISPOSITIVO_ID);
+    if (!id) {
+      id = `pwa-${generarUuidV4()}`;
+      localStorage.setItem(CLAVE_DISPOSITIVO_ID, id);
+    }
+    return id;
+  } catch (_err) {
+    return `pwa-efimero-${generarUuidV4()}`;
+  }
+}
+
+/**
+ * Sanitiza `empresa_id` para construir el nombre de la base IndexedDB.
+ * @param {string} empresaId
+ * @returns {string}
+ */
+function normalizarEmpresaId(empresaId) {
+  const limpio = String(empresaId || "").trim();
+  if (!limpio) {
+    throw new Error("Se requiere un empresa_id válido para acceder al almacenamiento local.");
+  }
+  return limpio.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+/**
+ * Registra localmente el identificador de empresa para poder purgarlo al cerrar sesión.
+ * @param {string} empresaId
+ */
+function registrarEmpresaLocal(empresaId) {
+  try {
+    localStorage.setItem(CLAVE_EMPRESA_ACTIVA, empresaId);
+    const existentes = JSON.parse(localStorage.getItem(CLAVE_EMPRESAS_REGISTRADAS) || "[]");
+    if (Array.isArray(existentes) && !existentes.includes(empresaId)) {
+      existentes.push(empresaId);
+      localStorage.setItem(CLAVE_EMPRESAS_REGISTRADAS, JSON.stringify(existentes));
+    }
+  } catch (_err) {
+    // Ignorar errores de cuota en storage auxiliar
+  }
+}
+
+/**
+ * Devuelve el último `empresa_id` activo almacenado en el dispositivo (si existe).
+ * @returns {string | null}
+ */
+export function obtenerUltimaEmpresaActiva() {
+  try {
+    return localStorage.getItem(CLAVE_EMPRESA_ACTIVA);
+  } catch (_err) {
+    return null;
+  }
+}
+
+/**
+ * Abre (o reutiliza) la base de datos IndexedDB particionada para una empresa.
+ * @param {string} empresaId
+ * @returns {Promise<IDBDatabase>}
+ */
+export function abrirBaseDatosEmpresa(empresaId) {
+  const idSeguro = normalizarEmpresaId(empresaId);
+  const nombreBd = `${PREFIJO_BD}${idSeguro}`;
+
+  const existente = conexionesAbiertas.get(nombreBd);
+  if (existente) {
+    return Promise.resolve(existente);
+  }
+
+  registrarEmpresaLocal(empresaId);
+
+  return new Promise((resolver, rechazar) => {
+    const solicitud = indexedDB.open(nombreBd, VERSION_BD);
+
+    solicitud.onupgradeneeded = (evento) => {
+      const bd = evento.target.result;
+
+      // Store 1: precarga de turnos, instalaciones, puntos y hash_qr_esperado
+      if (!bd.objectStoreNames.contains(ALMACEN_PRECARGA)) {
+        bd.createObjectStore(ALMACEN_PRECARGA, { keyPath: "clave" });
+      }
+
+      // Store 2: cola de pendientes (marcajes y novedades offline con uuid_cliente)
+      if (!bd.objectStoreNames.contains(ALMACEN_COLA)) {
+        const almacenCola = bd.createObjectStore(ALMACEN_COLA, {
+          keyPath: "uuid_cliente",
+        });
+        almacenCola.createIndex("por_tipo", "tipo", { unique: false });
+        almacenCola.createIndex("por_estado", "estado_envio", { unique: false });
+        almacenCola.createIndex("por_fecha", "registrado_en_dispositivo", {
+          unique: false,
+        });
+      }
+
+      // Store 3: historial local de rondas del guardia para feedback visual offline
+      if (!bd.objectStoreNames.contains(ALMACEN_HISTORIAL)) {
+        const almacenHistorial = bd.createObjectStore(ALMACEN_HISTORIAL, {
+          keyPath: "uuid_cliente",
+        });
+        almacenHistorial.createIndex("por_turno", "turno_id", { unique: false });
+        almacenHistorial.createIndex("por_fecha", "registrado_en_dispositivo", {
+          unique: false,
+        });
+      }
+    };
+
+    solicitud.onsuccess = () => {
+      const bd = solicitud.result;
+      bd.onversionchange = () => {
+        bd.close();
+        conexionesAbiertas.delete(nombreBd);
+      };
+      conexionesAbiertas.set(nombreBd, bd);
+      resolver(bd);
+    };
+
+    solicitud.onerror = () => {
+      rechazar(solicitud.error || new Error("No se pudo abrir IndexedDB local."));
+    };
+  });
+}
+
+/**
+ * Ejecuta una transacción sobre uno o más almacenes devolviendo una Promesa.
+ * @template T
+ * @param {string} empresaId
+ * @param {string | string[]} almacenes
+ * @param {"readonly" | "readwrite"} modo
+ * @param {(tx: IDBTransaction) => T | Promise<T>} operacion
+ * @returns {Promise<T>}
+ */
+async function ejecutarTransaccion(empresaId, almacenes, modo, operacion) {
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  return new Promise((resolver, rechazar) => {
+    const tx = bd.transaction(almacenes, modo);
+    let resultado;
+
+    tx.oncomplete = () => resolver(resultado);
+    tx.onerror = () => rechazar(tx.error || new Error("Error en transacción IndexedDB."));
+    tx.onabort = () => rechazar(tx.error || new Error("Transacción IndexedDB abortada."));
+
+    try {
+      resultado = operacion(tx);
+    } catch (error) {
+      tx.abort();
+      rechazar(error);
+    }
+  });
+}
+
+/**
+ * Envuelve una IDBRequest en una Promesa.
+ * @template T
+ * @param {IDBRequest<T>} solicitud
+ * @returns {Promise<T>}
+ */
+function aPromesa(solicitud) {
+  return new Promise((resolver, rechazar) => {
+    solicitud.onsuccess = () => resolver(solicitud.result);
+    solicitud.onerror = () => rechazar(solicitud.error);
+  });
+}
+
+/**
+ * Guarda la precarga completa descargada desde `GET /api/v1/movil/precarga/`.
+ * Indexa además el mapa rápido de puntos por `hash_qr_esperado`.
+ * @param {string} empresaId
+ * @param {object} datosPrecarga
+ */
+export async function guardarPrecarga(empresaId, datosPrecarga) {
+  const mapaPuntosPorHash = {};
+  const instalaciones = Array.isArray(datosPrecarga.instalaciones)
+    ? datosPrecarga.instalaciones
+    : [];
+
+  for (const instalacion of instalaciones) {
+    const puntos = Array.isArray(instalacion.puntos_control)
+      ? instalacion.puntos_control
+      : [];
+    for (const punto of puntos) {
+      if (punto.hash_qr_esperado) {
+        mapaPuntosPorHash[String(punto.hash_qr_esperado).toLowerCase()] = {
+          punto,
+          instalacion_id: instalacion.id,
+          instalacion_nombre: instalacion.nombre,
+        };
+      }
+    }
+  }
+
+  const ahoraIso = new Date().toISOString();
+
+  await ejecutarTransaccion(empresaId, ALMACEN_PRECARGA, "readwrite", (tx) => {
+    const almacen = tx.objectStore(ALMACEN_PRECARGA);
+    almacen.put({
+      clave: "precarga_completa",
+      datos: datosPrecarga,
+      actualizado_en: ahoraIso,
+    });
+    almacen.put({
+      clave: "turnos_activos",
+      datos: datosPrecarga.turnos_activos || [],
+      actualizado_en: ahoraIso,
+    });
+    almacen.put({
+      clave: "instalaciones",
+      datos: instalaciones,
+      actualizado_en: ahoraIso,
+    });
+    almacen.put({
+      clave: "mapa_hash_qr",
+      datos: mapaPuntosPorHash,
+      actualizado_en: ahoraIso,
+    });
+  });
+}
+
+/**
+ * Recupera la precarga almacenada localmente para la empresa indicada.
+ * @param {string} empresaId
+ * @returns {Promise<{datos: object, actualizado_en: string} | null>}
+ */
+export async function obtenerPrecarga(empresaId) {
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_PRECARGA, "readonly");
+  const registro = await aPromesa(tx.objectStore(ALMACEN_PRECARGA).get("precarga_completa"));
+  if (!registro || !registro.datos) {
+    return null;
+  }
+  return {
+    datos: registro.datos,
+    actualizado_en: registro.actualizado_en,
+  };
+}
+
+/**
+ * Busca un punto de control precargado por su hash SHA-256 esperado.
+ * @param {string} empresaId
+ * @param {string} hashQr
+ * @returns {Promise<{punto: object, instalacion_id: string, instalacion_nombre: string} | null>}
+ */
+export async function buscarPuntoPorHashQr(empresaId, hashQr) {
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_PRECARGA, "readonly");
+  const registro = await aPromesa(tx.objectStore(ALMACEN_PRECARGA).get("mapa_hash_qr"));
+  const mapa = registro?.datos || {};
+  return mapa[String(hashQr || "").toLowerCase()] || null;
+}
+
+/**
+ * Encola un marcaje de ronda en `cola_pendientes` y lo registra en el historial local.
+ * @param {string} empresaId
+ * @param {object} entradaMarcaje - Campos de EntradaMarcajeRonda
+ * @param {object} [metadatosUi] - Datos legibles para la interfaz (nombre punto, etc.)
+ * @returns {Promise<object>}
+ */
+export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}) {
+  const uuidCliente = entradaMarcaje.uuid_cliente || generarUuidV4();
+  const registradoEn = entradaMarcaje.registrado_en_dispositivo || new Date().toISOString();
+  const turnoIdNormalizado =
+    entradaMarcaje.turno_id !== null &&
+    entradaMarcaje.turno_id !== undefined &&
+    String(entradaMarcaje.turno_id).trim() !== ""
+      ? String(entradaMarcaje.turno_id)
+      : null;
+
+  const payload = {
+    uuid_cliente: uuidCliente,
+    turno_id: turnoIdNormalizado,
+    instalacion_id: String(entradaMarcaje.instalacion_id),
+    punto_control_id: String(entradaMarcaje.punto_control_id),
+    qr_escaneado: String(entradaMarcaje.qr_escaneado),
+    latitud: entradaMarcaje.latitud ?? null,
+    longitud: entradaMarcaje.longitud ?? null,
+    precision_gps_metros: entradaMarcaje.precision_gps_metros ?? null,
+    capturado_sin_conexion: Boolean(entradaMarcaje.capturado_sin_conexion),
+    observacion: String(entradaMarcaje.observacion || "").slice(0, 300),
+    evidencia_base64: entradaMarcaje.evidencia_base64 || null,
+    evidencia_mime: entradaMarcaje.evidencia_base64
+      ? entradaMarcaje.evidencia_mime || "image/jpeg"
+      : null,
+    registrado_en_dispositivo: registradoEn,
+  };
+
+  const itemCola = {
+    uuid_cliente: uuidCliente,
+    tipo: "MARCAJE",
+    estado_envio: "PENDIENTE",
+    motivo_rechazo: null,
+    intentos: 0,
+    registrado_en_dispositivo: registradoEn,
+    etiqueta: metadatosUi.punto_nombre || `Punto ${payload.punto_control_id}`,
+    payload,
+  };
+
+  const itemHistorial = {
+    uuid_cliente: uuidCliente,
+    tipo: "MARCAJE",
+    turno_id: payload.turno_id,
+    instalacion_id: payload.instalacion_id,
+    punto_control_id: payload.punto_control_id,
+    etiqueta: itemCola.etiqueta,
+    observacion: payload.observacion,
+    tiene_foto: Boolean(payload.evidencia_base64),
+    capturado_sin_conexion: payload.capturado_sin_conexion,
+    estado_sincronizacion: "PENDIENTE",
+    motivo_rechazo: null,
+    registrado_en_dispositivo: registradoEn,
+  };
+
+  await ejecutarTransaccion(
+    empresaId,
+    [ALMACEN_COLA, ALMACEN_HISTORIAL],
+    "readwrite",
+    (tx) => {
+      tx.objectStore(ALMACEN_COLA).put(itemCola);
+      tx.objectStore(ALMACEN_HISTORIAL).put(itemHistorial);
+    }
+  );
+
+  return itemCola;
+}
+
+/**
+ * Encola una novedad/incidencia de ronda en `cola_pendientes` y en el historial local.
+ * @param {string} empresaId
+ * @param {object} entradaNovedad - Campos de EntradaNovedadRonda
+ * @returns {Promise<object>}
+ */
+export async function encolarNovedad(empresaId, entradaNovedad) {
+  const uuidCliente = entradaNovedad.uuid_cliente || generarUuidV4();
+  const registradoEn = entradaNovedad.registrado_en_dispositivo || new Date().toISOString();
+  const turnoIdNormalizado =
+    entradaNovedad.turno_id !== null &&
+    entradaNovedad.turno_id !== undefined &&
+    String(entradaNovedad.turno_id).trim() !== ""
+      ? String(entradaNovedad.turno_id)
+      : null;
+
+  const payload = {
+    uuid_cliente: uuidCliente,
+    turno_id: turnoIdNormalizado,
+    instalacion_id: String(entradaNovedad.instalacion_id),
+    registro_ronda_uuid_cliente: entradaNovedad.registro_ronda_uuid_cliente || null,
+    categoria: String(entradaNovedad.categoria || "INCIDENCIA_OPERATIVA"),
+    severidad: String(entradaNovedad.severidad || "MEDIA"),
+    titulo: String(entradaNovedad.titulo || "").trim(),
+    descripcion: String(entradaNovedad.descripcion || "").trim(),
+    latitud: entradaNovedad.latitud ?? null,
+    longitud: entradaNovedad.longitud ?? null,
+    evidencia_base64: entradaNovedad.evidencia_base64 || null,
+    evidencia_mime: entradaNovedad.evidencia_base64
+      ? entradaNovedad.evidencia_mime || "image/jpeg"
+      : null,
+    registrado_en_dispositivo: registradoEn,
+  };
+
+  const itemCola = {
+    uuid_cliente: uuidCliente,
+    tipo: "NOVEDAD",
+    estado_envio: "PENDIENTE",
+    motivo_rechazo: null,
+    intentos: 0,
+    registrado_en_dispositivo: registradoEn,
+    etiqueta: payload.titulo,
+    severidad: payload.severidad,
+    payload,
+  };
+
+  const itemHistorial = {
+    uuid_cliente: uuidCliente,
+    tipo: "NOVEDAD",
+    turno_id: payload.turno_id,
+    instalacion_id: payload.instalacion_id,
+    punto_control_id: null,
+    etiqueta: payload.titulo,
+    severidad: payload.severidad,
+    observacion: payload.descripcion,
+    tiene_foto: Boolean(payload.evidencia_base64),
+    capturado_sin_conexion: !navigator.onLine,
+    estado_sincronizacion: "PENDIENTE",
+    motivo_rechazo: null,
+    registrado_en_dispositivo: registradoEn,
+  };
+
+  await ejecutarTransaccion(
+    empresaId,
+    [ALMACEN_COLA, ALMACEN_HISTORIAL],
+    "readwrite",
+    (tx) => {
+      tx.objectStore(ALMACEN_COLA).put(itemCola);
+      tx.objectStore(ALMACEN_HISTORIAL).put(itemHistorial);
+    }
+  );
+
+  return itemCola;
+}
+
+/**
+ * Obtiene todos los elementos en `cola_pendientes` (filtrables por estado).
+ * @param {string} empresaId
+ * @param {{soloPendientes?: boolean}} [opciones]
+ * @returns {Promise<{marcajes: object[], novedades: object[], rechazados: object[], totalPendientes: number}>}
+ */
+export async function listarPendientes(empresaId, opciones = {}) {
+  const { soloPendientes = false } = opciones;
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_COLA, "readonly");
+  const todos = await aPromesa(tx.objectStore(ALMACEN_COLA).getAll());
+
+  todos.sort((a, b) =>
+    String(a.registrado_en_dispositivo).localeCompare(String(b.registrado_en_dispositivo))
+  );
+
+  const marcajes = [];
+  const novedades = [];
+  const rechazados = [];
+
+  for (const item of todos) {
+    if (item.estado_envio === "RECHAZADO") {
+      rechazados.push(item);
+      if (soloPendientes) {
+        continue;
+      }
+    } else if (item.tipo === "MARCAJE") {
+      marcajes.push(item);
+    } else if (item.tipo === "NOVEDAD") {
+      novedades.push(item);
+    }
+  }
+
+  return {
+    marcajes,
+    novedades,
+    rechazados,
+    totalPendientes: marcajes.length + novedades.length,
+  };
+}
+
+/**
+ * Cuenta rápidamente cuántos registros están pendientes de sincronización.
+ * @param {string} empresaId
+ * @returns {Promise<number>}
+ */
+export async function contarPendientes(empresaId) {
+  const { totalPendientes } = await listarPendientes(empresaId, { soloPendientes: true });
+  return totalPendientes;
+}
+
+/**
+ * Elimina de `cola_pendientes` los ítems confirmados por el servidor
+ * (`CREADO` o `DUPLICADO_IDEMPOTENTE`) y actualiza el historial local.
+ * @param {string} empresaId
+ * @param {string[]} uuidsConfirmados
+ */
+export async function eliminarPendientesConfirmados(empresaId, uuidsConfirmados) {
+  if (!Array.isArray(uuidsConfirmados) || uuidsConfirmados.length === 0) {
+    return;
+  }
+
+  await ejecutarTransaccion(
+    empresaId,
+    [ALMACEN_COLA, ALMACEN_HISTORIAL],
+    "readwrite",
+    (tx) => {
+      const almacenCola = tx.objectStore(ALMACEN_COLA);
+      const almacenHistorial = tx.objectStore(ALMACEN_HISTORIAL);
+
+      for (const uuid of uuidsConfirmados) {
+        almacenCola.delete(uuid);
+        const reqHist = almacenHistorial.get(uuid);
+        reqHist.onsuccess = () => {
+          const hist = reqHist.result;
+          if (hist) {
+            hist.estado_sincronizacion = "SINCRONIZADO";
+            hist.motivo_rechazo = null;
+            almacenHistorial.put(hist);
+          }
+        };
+      }
+    }
+  );
+}
+
+/**
+ * Marca un ítem de la cola como `RECHAZADO` por el servidor (evita reintentos infinitos)
+ * y refleja el motivo en el historial local.
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ * @param {string} motivoRechazo
+ */
+export async function marcarPendienteRechazado(empresaId, uuidCliente, motivoRechazo) {
+  await ejecutarTransaccion(
+    empresaId,
+    [ALMACEN_COLA, ALMACEN_HISTORIAL],
+    "readwrite",
+    (tx) => {
+      const almacenCola = tx.objectStore(ALMACEN_COLA);
+      const almacenHistorial = tx.objectStore(ALMACEN_HISTORIAL);
+
+      const reqCola = almacenCola.get(uuidCliente);
+      reqCola.onsuccess = () => {
+        const item = reqCola.result;
+        if (item) {
+          item.estado_envio = "RECHAZADO";
+          item.motivo_rechazo = motivoRechazo || "Rechazado por validación del servidor.";
+          item.intentos = (item.intentos || 0) + 1;
+          almacenCola.put(item);
+        }
+      };
+
+      const reqHist = almacenHistorial.get(uuidCliente);
+      reqHist.onsuccess = () => {
+        const hist = reqHist.result;
+        if (hist) {
+          hist.estado_sincronizacion = "RECHAZADO";
+          hist.motivo_rechazo = motivoRechazo || "Rechazado por validación del servidor.";
+          almacenHistorial.put(hist);
+        }
+      };
+    }
+  );
+}
+
+/**
+ * Descarta un ítem rechazado de la cola tras revisión del guardia.
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ */
+export async function descartarRechazado(empresaId, uuidCliente) {
+  await ejecutarTransaccion(empresaId, ALMACEN_COLA, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_COLA).delete(uuidCliente);
+  });
+}
+
+/**
+ * Lista el historial reciente de marcajes y novedades almacenado en el dispositivo.
+ * @param {string} empresaId
+ * @param {string | null} [turnoId]
+ * @returns {Promise<object[]>}
+ */
+export async function listarHistorialLocal(empresaId, turnoId = null) {
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_HISTORIAL, "readonly");
+  const todos = await aPromesa(tx.objectStore(ALMACEN_HISTORIAL).getAll());
+  const filtrados = turnoId
+    ? todos.filter((item) => String(item.turno_id) === String(turnoId))
+    : todos;
+
+  filtrados.sort((a, b) =>
+    String(b.registrado_en_dispositivo).localeCompare(String(a.registrado_en_dispositivo))
+  );
+  return filtrados;
+}
+
+/**
+ * Cierra todas las conexiones y elimina los datos locales en IndexedDB y storage
+ * al cerrar sesión (higiene multi-empresa en dispositivos compartidos).
+ * @param {string | null} [empresaId] - Si se omite, elimina todas las bases registradas de CentriQ.
+ */
+export async function limpiarDatosLocales(empresaId = null) {
+  const nombresABorrar = new Set();
+
+  if (empresaId) {
+    nombresABorrar.add(`${PREFIJO_BD}${normalizarEmpresaId(empresaId)}`);
+  } else {
+    try {
+      const registradas = JSON.parse(
+        localStorage.getItem(CLAVE_EMPRESAS_REGISTRADAS) || "[]"
+      );
+      if (Array.isArray(registradas)) {
+        for (const id of registradas) {
+          nombresABorrar.add(`${PREFIJO_BD}${normalizarEmpresaId(id)}`);
+        }
+      }
+    } catch (_err) {
+      // Continuar con conexiones abiertas
+    }
+    for (const nombre of conexionesAbiertas.keys()) {
+      nombresABorrar.add(nombre);
+    }
+  }
+
+  for (const [nombre, bd] of conexionesAbiertas.entries()) {
+    if (!empresaId || nombresABorrar.has(nombre)) {
+      try {
+        bd.close();
+      } catch (_err) {
+        // Ignorar si ya estaba cerrada
+      }
+      conexionesAbiertas.delete(nombre);
+    }
+  }
+
+  const eliminaciones = Array.from(nombresABorrar).map(
+    (nombreBd) =>
+      new Promise((resolver) => {
+        const req = indexedDB.deleteDatabase(nombreBd);
+        req.onsuccess = () => resolver(true);
+        req.onerror = () => resolver(false);
+        req.onblocked = () => resolver(false);
+      })
+  );
+
+  await Promise.all(eliminaciones);
+
+  try {
+    localStorage.removeItem(CLAVE_EMPRESA_ACTIVA);
+    localStorage.removeItem("centriq_access_token");
+    localStorage.removeItem("centriq_refresh_token");
+    sessionStorage.removeItem("centriq_access_token");
+    sessionStorage.removeItem("centriq_refresh_token");
+    if (!empresaId) {
+      localStorage.removeItem(CLAVE_EMPRESAS_REGISTRADAS);
+    }
+  } catch (_err) {
+    // Ignorar en entornos sin Web Storage
+  }
+}

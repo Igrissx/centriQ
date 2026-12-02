@@ -1,0 +1,123 @@
+{% if empresas %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Razón social</th>
+        <th>RUT</th>
+        <th>Contacto</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for empresa in empresas %}
+      <tr>
+        <td>
+          <div class="celda-principal">{{ empresa.razon_social }}</div>
+          {% if empresa.nombre_fantasia %}
+          <div class="celda-secundaria">{{ empresa.nombre_fantasia }}</div>
+          {% endif %}
+        </td>
+
+        <td>
+          <span class="texto-mono">{{ empresa.rut_identificador }}</span>
+        </td>
+
+        <td>
+          <div class="celda-principal">{{ empresa.correo_contacto|default:"—" }}</div>
+          {% if empresa.telefono_contacto %}
+          <div class="celda-secundaria">{{ empresa.telefono_contacto }}</div>
+          {% endif %}
+        </td>
+
+        <td>
+          {% if empresa.activa %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>Activa</span>
+          {% else %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>Inactiva</span>
+          {% endif %}
+        </td>
+
+        <td>
+          <div class="acciones-fila">
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-editar-empresa
+              data-id="{{ empresa.id }}"
+              data-razon-social="{{ empresa.razon_social }}"
+              data-nombre-fantasia="{{ empresa.nombre_fantasia|default:'' }}"
+              data-rut="{{ empresa.rut_identificador }}"
+              data-correo="{{ empresa.correo_contacto|default:'' }}"
+              data-telefono="{{ empresa.telefono_contacto|default:'' }}"
+            >
+              Editar
+            </button>
+            {% if empresa.activa %}
+            <button
+              type="button"
+              class="btn btn-sm btn-peligro-contorno"
+              hx-post="/superadmin/empresas/{{ empresa.id }}/estado/"
+              hx-vals='{"activa": "false"}'
+              hx-target="#contenedor-tabla-empresas"
+              hx-swap="innerHTML"
+              hx-indicator="#indicador-superadmin"
+              hx-confirm="¿Desactivar la empresa {{ empresa.razon_social }}?"
+              data-confirmar-titulo="Desactivar empresa cliente"
+              data-confirmar-texto="Los usuarios de {{ empresa.razon_social }} no podrán iniciar sesión ni operar mientras la empresa esté inactiva."
+              data-confirmar-boton="Sí, desactivar"
+              data-confirmar-tipo="peligro"
+            >
+              Desactivar
+            </button>
+            {% else %}
+            <button
+              type="button"
+              class="btn btn-sm btn-ok-contorno"
+              hx-post="/superadmin/empresas/{{ empresa.id }}/estado/"
+              hx-vals='{"activa": "true"}'
+              hx-target="#contenedor-tabla-empresas"
+              hx-swap="innerHTML"
+              hx-indicator="#indicador-superadmin"
+              hx-confirm="¿Activar la empresa {{ empresa.razon_social }}?"
+              data-confirmar-titulo="Activar empresa cliente"
+              data-confirmar-texto="Se habilitará nuevamente el acceso a la plataforma para {{ empresa.razon_social }}."
+              data-confirmar-boton="Sí, activar"
+              data-confirmar-tipo="primario"
+            >
+              Activar
+            </button>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay empresas registradas</div>
+  <p class="estado-vacio__texto">
+    Crea la primera empresa cliente usando el botón <strong>+ Nueva empresa</strong> para asignar planes y contratos.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST %}
+<span id="contador-tab-empresas" class="tab-superadmin__contador" hx-swap-oob="true">{{ empresas|length }}</span>
+<select id="contrato-empresa" name="empresa_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona una empresa…</option>
+  {% for emp in empresas %}
+  <option value="{{ emp.id }}">
+    {{ emp.nombre_fantasia|default:emp.razon_social }} ({{ emp.rut_identificador }})
+  </option>
+  {% endfor %}
+</select>
+{% endif %}

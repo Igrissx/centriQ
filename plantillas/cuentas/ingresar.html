@@ -1,0 +1,172 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="application-name" content="CentriQ">
+  <meta name="apple-mobile-web-app-title" content="CentriQ">
+  <title>Iniciar sesión — CentriQ</title>
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-32x32.png' %}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/centriq.css' %}">
+</head>
+<body class="pagina-login">
+  <main class="login-contenedor" aria-label="Acceso a CentriQ">
+    <!-- Panel de Identidad de Marca -->
+    <section class="login-panel-marca" aria-label="Información de la plataforma">
+      <div class="login-panel-marca__superior">
+        <img
+          src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-negativo.svg' %}"
+          alt="CentriQ — Control de Rondas"
+          class="login-logo-oscuro"
+        >
+        <p class="login-panel-marca__titular">
+          Gestión y control de rondas de seguridad en tiempo real
+        </p>
+        <p class="login-panel-marca__descripcion">
+          Centraliza tus instalaciones, turnos y puntos de control con seguimiento continuo en terreno y oficina.
+        </p>
+
+        <ul class="login-lista-beneficios">
+          <li class="login-beneficio">
+            <span class="login-beneficio__punto" aria-hidden="true"></span>
+            <span>Verificación de rondas con códigos QR y ubicación GPS</span>
+          </li>
+          <li class="login-beneficio">
+            <span class="login-beneficio__punto" aria-hidden="true"></span>
+            <span>Registro de novedades con evidencia fotográfica al instante</span>
+          </li>
+          <li class="login-beneficio">
+            <span class="login-beneficio__punto" aria-hidden="true"></span>
+            <span>Alertas automáticas de atrasos y reportes por instalación</span>
+          </li>
+        </ul>
+      </div>
+
+      <div class="login-panel-marca__pie">
+        CentriQ · Plataforma de Control de Rondas
+      </div>
+    </section>
+
+    <!-- Panel de Formulario de Acceso -->
+    <section class="login-panel-formulario">
+      <div class="login-logo-movil">
+        <img
+          src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-positivo.svg' %}"
+          alt="CentriQ — Control de Rondas"
+        >
+      </div>
+
+      <header class="login-encabezado">
+        <h1 class="login-encabezado__titulo">Iniciar sesión</h1>
+        <p class="login-encabezado__subtitulo">
+          Ingresa tus credenciales para acceder a tu panel operativo.
+        </p>
+      </header>
+
+      {% if error %}
+      <div class="login-alerta-error" role="alert">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <span>{{ error }}</span>
+      </div>
+      {% endif %}
+
+      {% if messages %}
+      <div class="login-mensajes" aria-live="polite">
+        {% for message in messages %}
+        <div class="login-mensaje">{{ message }}</div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      <form method="post" action="{% url 'cuentas_ingresar' %}" class="login-formulario" novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next|default:'' }}">
+
+        <div class="campo-grupo">
+          <label for="id_username" class="campo-etiqueta">Usuario</label>
+          <input
+            type="text"
+            id="id_username"
+            name="username"
+            value="{{ username|default:'' }}"
+            class="campo-control"
+            autocomplete="username"
+            placeholder="Ingresa tu nombre de usuario"
+            required
+            autofocus
+          >
+        </div>
+
+        <div class="campo-grupo">
+          <label for="id_password" class="campo-etiqueta">Contraseña</label>
+          <div class="campo-clave">
+            <input
+              type="password"
+              id="id_password"
+              name="password"
+              class="campo-control campo-clave__input"
+              autocomplete="current-password"
+              placeholder="Ingresa tu contraseña"
+              required
+            >
+            <button
+              type="button"
+              class="btn-mostrar-clave"
+              data-toggle-clave="id_password"
+              aria-label="Mostrar contraseña"
+              aria-pressed="false"
+            >
+              <svg data-icono-mostrar viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+              <svg data-icono-ocultar viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
+                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+                <line x1="1" y1="1" x2="23" y2="23"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primario btn-login">
+          Ingresar a CentriQ
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+      var boton = document.querySelector("[data-toggle-clave]");
+      if (!boton) return;
+      boton.addEventListener("click", function () {
+        var input = document.getElementById(boton.getAttribute("data-toggle-clave"));
+        if (!input) return;
+        var mostrar = input.type === "password";
+        input.type = mostrar ? "text" : "password";
+        boton.setAttribute("aria-pressed", mostrar ? "true" : "false");
+        boton.setAttribute("aria-label", mostrar ? "Ocultar contraseña" : "Mostrar contraseña");
+        var iconoMostrar = boton.querySelector("[data-icono-mostrar]");
+        var iconoOcultar = boton.querySelector("[data-icono-ocultar]");
+        if (iconoMostrar) iconoMostrar.hidden = mostrar;
+        if (iconoOcultar) iconoOcultar.hidden = !mostrar;
+      });
+    })();
+  </script>
+</body>
+</html>

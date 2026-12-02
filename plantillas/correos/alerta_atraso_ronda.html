@@ -1,0 +1,51 @@
+{% extends "correos/base_correo.html" %}
+
+{% block titulo_correo %}Alerta Crítica: Atraso en Ronda — CentriQ{% endblock %}
+{% block etiqueta_cabecera %}Monitor de Rondas{% endblock %}
+
+{% block franja_severidad %}
+<tr>
+  <td style="background-color:#EF4444;padding:10px 28px;color:#FFFFFF;font-size:13px;font-weight:700;letter-spacing:0.4px;">
+    ALERTA CRÍTICA · ATRASO EN RONDA DETECTADO
+  </td>
+</tr>
+{% endblock %}
+
+{% block contenido %}
+<h1 style="margin:0 0 12px 0;font-size:20px;color:#0F172A;">
+  Punto de control sin marcaje dentro de la ventana esperada
+</h1>
+<p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#334155;">
+  Se ha detectado un atraso operativo en la instalación <strong>{{ instalacion_nombre }}</strong>.
+  El punto de control superó el intervalo programado más la tolerancia configurada sin registrar escaneo QR.
+</p>
+
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin-bottom:20px;">
+  <tr>
+    <td style="padding:14px 18px;font-size:13px;line-height:1.7;color:#0F172A;">
+      <strong>Empresa:</strong> {{ empresa_nombre }}<br>
+      <strong>Instalación:</strong> {{ instalacion_nombre }} ({{ instalacion_codigo }})<br>
+      <strong>Punto de control:</strong> {{ punto_nombre }} ({{ punto_codigo }})<br>
+      <strong>Guardia asignado:</strong> {{ guardia_nombre }}<br>
+      <strong>Ventana esperada:</strong> {{ intervalo_minutos }} min + {{ tolerancia_minutos }} min de tolerancia<br>
+      <strong>Tiempo transcurrido sin marcaje:</strong> <span style="color:#EF4444;font-weight:700;">{{ minutos_transcurridos }} minutos</span><br>
+      <strong>Referencia evaluada:</strong> {{ referencia_fecha_hora }}<br>
+      <strong>Detectado en servidor:</strong> {{ detectado_en }}
+    </td>
+  </tr>
+</table>
+
+<p style="margin:0 0 20px 0;font-size:13px;color:#475569;">
+  Verifique el estado del guardia en terreno o revise la bitácora en vivo en el panel de supervisión.
+</p>
+
+<table role="presentation" cellspacing="0" cellpadding="0" border="0">
+  <tr>
+    <td style="background-color:#0D9488;border-radius:6px;">
+      <a href="{{ url_panel }}" style="display:inline-block;padding:11px 20px;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;">
+        Abrir Panel de Supervisión
+      </a>
+    </td>
+  </tr>
+</table>
+{% endblock %}

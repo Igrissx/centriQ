@@ -1,0 +1,856 @@
+{% extends "base.html" %}
+
+{% block titulo %}Panel SuperAdmin — CentriQ SaaS{% endblock %}
+{% block barra_titulo %}Administración SaaS de Empresas, Planes y Contratos{% endblock %}
+
+{% block contenido %}
+<section class="pagina-encabezado">
+  <div>
+    <h1 class="pagina-encabezado__titulo">Panel SuperAdmin</h1>
+    <p class="pagina-encabezado__subtitulo">
+      Control centralizado de clientes SaaS, planes de suscripción, vigencia de contratos y suspensiones.
+    </p>
+  </div>
+  <div class="pagina-encabezado__acciones">
+    <span id="indicador-contratos" class="htmx-indicator">
+      <span class="spinner" aria-hidden="true"></span>
+      Actualizando contratos…
+    </span>
+    <span id="indicador-superadmin" class="htmx-indicator">
+      <span class="spinner" aria-hidden="true"></span>
+      Guardando cambios…
+    </span>
+  </div>
+</section>
+
+<!-- KPIs Principales SaaS -->
+<section class="grid-kpis" aria-label="Indicadores clave de contratos">
+  <article class="tarjeta-kpi tarjeta-kpi--destacada">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/>
+        </svg>
+      </span>
+      <span class="badge badge--cristal">Clientes</span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__etiqueta">Empresas activas</span>
+      <div class="tarjeta-kpi__valor">{{ kpis.empresas_activas|default:0 }}</div>
+    </div>
+    <div class="tarjeta-kpi__pie">Empresas habilitadas en CentriQ</div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--ok">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>
+        </svg>
+      </span>
+      <span class="badge badge--ok"><span class="badge__punto"></span>Operativos</span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__etiqueta">Contratos activos</span>
+      <div class="tarjeta-kpi__valor">{{ kpis.contratos_activos|default:0 }}</div>
+    </div>
+    <div class="tarjeta-kpi__pie">Suscripciones vigentes sin restricciones</div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--alerta">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+        </svg>
+      </span>
+      <span class="badge badge--alerta"><span class="badge__punto"></span>Renovación</span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__etiqueta">Por vencer</span>
+      <div class="tarjeta-kpi__valor">{{ kpis.contratos_por_vencer|default:0 }}</div>
+    </div>
+    <div class="tarjeta-kpi__pie">Próximos a requerir renovación</div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--critico">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+      </span>
+      <span class="badge badge--critico"><span class="badge__punto"></span>Bloqueados</span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__etiqueta">Suspendidos</span>
+      <div class="tarjeta-kpi__valor">{{ kpis.contratos_suspendidos|default:0 }}</div>
+    </div>
+    <div class="tarjeta-kpi__pie">Rondas bloqueadas automáticamente</div>
+  </article>
+</section>
+
+<!-- Alertas de Vencimiento -->
+{% if alertas_vencimiento %}
+<section class="panel-tarjeta" aria-labelledby="titulo-alertas-vencimiento">
+  <div class="panel-tarjeta__cabecera">
+    <h2 id="titulo-alertas-vencimiento" class="panel-tarjeta__titulo">
+      Alertas de vencimiento contractual
+    </h2>
+    <span class="badge badge--alerta">{{ alertas_vencimiento|length }} pendientes</span>
+  </div>
+  <div class="panel-tarjeta__cuerpo">
+    <div class="lista-alertas">
+      {% for alerta in alertas_vencimiento %}
+      <div class="alerta-item {% if alerta.estado == 'VENCIDO' or alerta.nivel == 'CRITICO' %}alerta-item--critico{% endif %}">
+        <div>
+          <div class="celda-principal">
+            {{ alerta.empresa|default:alerta.titulo }}
+          </div>
+          <div class="celda-secundaria">
+            {% if alerta.fecha_vencimiento %}
+              Plan {{ alerta.plan.nombre }} — Vence el {{ alerta.fecha_vencimiento|date:"d/m/Y" }}
+            {% else %}
+              {{ alerta.mensaje }}
+            {% endif %}
+          </div>
+        </div>
+        {% if alerta.estado == "VENCIDO" or alerta.nivel == "CRITICO" %}
+        <span class="badge badge--critico"><span class="badge__punto"></span>Vencido</span>
+        {% else %}
+        <span class="badge badge--alerta"><span class="badge__punto"></span>Por vencer</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<!-- Navegación por Pestañas SuperAdmin -->
+<nav class="tabs-superadmin" role="tablist" aria-label="Secciones de administración SaaS">
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-contratos"
+    class="tab-superadmin activo"
+    aria-selected="true"
+    aria-controls="panel-tab-contratos"
+    data-tab-target="panel-tab-contratos"
+  >
+    Contratos
+    <span id="contador-tab-contratos" class="tab-superadmin__contador">{{ contratos|length }}</span>
+  </button>
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-empresas"
+    class="tab-superadmin"
+    aria-selected="false"
+    aria-controls="panel-tab-empresas"
+    data-tab-target="panel-tab-empresas"
+  >
+    Empresas
+    <span id="contador-tab-empresas" class="tab-superadmin__contador">{{ empresas|length }}</span>
+  </button>
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-planes"
+    class="tab-superadmin"
+    aria-selected="false"
+    aria-controls="panel-tab-planes"
+    data-tab-target="panel-tab-planes"
+  >
+    Planes
+    <span id="contador-tab-planes" class="tab-superadmin__contador">{{ planes|length }}</span>
+  </button>
+</nav>
+
+<!-- Pestaña 1: Contratos -->
+<section
+  id="panel-tab-contratos"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-contratos"
+>
+  <div class="panel-tarjeta__cabecera panel-tarjeta__cabecera--barra">
+    <h2 id="titulo-tabla-contratos" class="panel-tarjeta__titulo">
+      Empresas clientes y vigencia de contratos
+    </h2>
+    <div class="barra-herramientas-tabla">
+      <form
+        id="filtros-contratos"
+        class="barra-filtros-inline"
+        hx-get="/superadmin/contratos/tabla/"
+        hx-target="#contenedor-tabla-contratos"
+        hx-swap="innerHTML"
+        hx-indicator="#indicador-contratos"
+        hx-trigger="change, submit"
+      >
+        <input
+          type="search"
+          name="q"
+          value="{{ filtro_q|default:'' }}"
+          placeholder="Buscar empresa o RUT…"
+          class="campo-control campo-busqueda-compacto"
+          aria-label="Buscar empresa o RUT"
+          hx-get="/superadmin/contratos/tabla/"
+          hx-target="#contenedor-tabla-contratos"
+          hx-include="#filtros-contratos"
+          hx-trigger="keyup changed delay:350ms"
+        >
+        <select name="estado" class="campo-control campo-select-compacto" aria-label="Filtrar por estado de contrato">
+          <option value="">Todos los estados</option>
+          <option value="ACTIVO" {% if filtro_estado == "ACTIVO" %}selected{% endif %}>Activo</option>
+          <option value="POR_VENCER" {% if filtro_estado == "POR_VENCER" %}selected{% endif %}>Por vencer</option>
+          <option value="SUSPENDIDO" {% if filtro_estado == "SUSPENDIDO" %}selected{% endif %}>Suspendido</option>
+          <option value="VENCIDO" {% if filtro_estado == "VENCIDO" %}selected{% endif %}>Vencido</option>
+        </select>
+      </form>
+      <button
+        type="button"
+        class="btn btn-primario btn-sin-salto"
+        data-abrir-modal="modal-crear-contrato"
+      >
+        + Nuevo contrato
+      </button>
+    </div>
+  </div>
+
+  <div id="contenedor-tabla-contratos">
+    {% include "superadmin/parciales/tabla_contratos.html" %}
+  </div>
+</section>
+
+<!-- Modal Nativo: Nuevo Contrato -->
+<dialog id="modal-crear-contrato" class="modal-centriq" aria-labelledby="titulo-modal-contrato">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-contrato" class="modal-centriq__titulo">Registrar nuevo contrato de suscripción</h3>
+      <p class="modal-centriq__subtitulo">Asigna un plan y período de vigencia a una empresa cliente.</p>
+    </div>
+    <button
+      type="button"
+      class="modal-centriq__cerrar"
+      data-cerrar-modal="modal-crear-contrato"
+      aria-label="Cerrar modal"
+    >
+      &times;
+    </button>
+  </div>
+  <form
+    class="modal-centriq__cuerpo"
+    hx-post="/superadmin/contratos/crear/"
+    hx-target="#contenedor-tabla-contratos"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-contratos"
+    hx-on::after-request="if(event.detail.successful){ this.reset(); document.getElementById('modal-crear-contrato').close(); }"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="contrato-empresa" class="campo-etiqueta">Empresa cliente *</label>
+        <select id="contrato-empresa" name="empresa_id" class="campo-control" required>
+          <option value="">Selecciona una empresa…</option>
+          {% for emp in empresas %}
+          <option value="{{ emp.id }}">
+            {{ emp.nombre_fantasia|default:emp.razon_social }} ({{ emp.rut_identificador }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="contrato-plan" class="campo-etiqueta">Plan SaaS *</label>
+        <select id="contrato-plan" name="plan_id" class="campo-control" required>
+          <option value="">Selecciona un plan…</option>
+          {% for pl in planes %}
+          <option value="{{ pl.id }}">
+            {{ pl.nombre }} ({{ pl.codigo }}) — ${{ pl.precio_mensual_clp }} CLP
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="contrato-inicio" class="campo-etiqueta">Fecha de inicio *</label>
+        <input type="date" id="contrato-inicio" name="fecha_inicio" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="contrato-vencimiento" class="campo-etiqueta">Fecha de vencimiento *</label>
+        <input type="date" id="contrato-vencimiento" name="fecha_vencimiento" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="contrato-estado" class="campo-etiqueta">Estado inicial</label>
+        <select id="contrato-estado" name="estado" class="campo-control">
+          <option value="ACTIVO" selected>Activo</option>
+          <option value="POR_VENCER">Por vencer</option>
+          <option value="SUSPENDIDO">Suspendido</option>
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="contrato-dias-aviso" class="campo-etiqueta">Días de aviso previo</label>
+        <input type="number" id="contrato-dias-aviso" name="dias_aviso_previo" value="15" min="1" max="180" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" name="bloqueo_automatico" value="true" checked>
+          <span>Activar bloqueo automático operativo al vencer el contrato</span>
+        </label>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="contrato-observaciones" class="campo-etiqueta">Observaciones</label>
+        <textarea id="contrato-observaciones" name="observaciones" rows="2" class="campo-control" placeholder="Condiciones comerciales o notas internas (opcional)"></textarea>
+      </div>
+    </div>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-contrato">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar contrato</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Pestaña 2: Empresas -->
+<section
+  id="panel-tab-empresas"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-empresas"
+  hidden
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Empresas clientes (Tenants)</h2>
+    <button
+      type="button"
+      class="btn btn-primario"
+      data-abrir-modal="modal-crear-empresa"
+    >
+      + Nueva empresa
+    </button>
+  </div>
+
+  <div id="contenedor-tabla-empresas">
+    {% include "superadmin/parciales/tabla_empresas.html" %}
+  </div>
+</section>
+
+<!-- Pestaña 3: Planes -->
+<section
+  id="panel-tab-planes"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-planes"
+  hidden
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Planes de suscripción SaaS</h2>
+    <button
+      type="button"
+      class="btn btn-primario"
+      data-abrir-modal="modal-crear-plan"
+    >
+      + Nuevo plan
+    </button>
+  </div>
+
+  <div id="contenedor-tabla-planes">
+    {% include "superadmin/parciales/tabla_planes.html" %}
+  </div>
+</section>
+
+<!-- Modal Nativo: Nueva Empresa -->
+<dialog id="modal-crear-empresa" class="modal-centriq" aria-labelledby="titulo-modal-empresa">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-empresa" class="modal-centriq__titulo">Registrar nueva empresa cliente</h3>
+      <p class="modal-centriq__subtitulo">Crea un nuevo tenant y opcionalmente su administrador inicial.</p>
+    </div>
+    <button
+      type="button"
+      class="modal-centriq__cerrar"
+      data-cerrar-modal="modal-crear-empresa"
+      aria-label="Cerrar modal"
+    >
+      &times;
+    </button>
+  </div>
+  <form
+    class="modal-centriq__cuerpo"
+    hx-post="/superadmin/empresas/crear/"
+    hx-target="#contenedor-tabla-empresas"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-superadmin"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="empresa-razon" class="campo-etiqueta">Razón social *</label>
+        <input type="text" id="empresa-razon" name="razon_social" class="campo-control" placeholder="Ej. Seguridad Integral SpA" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="empresa-fantasia" class="campo-etiqueta">Nombre de fantasía</label>
+        <input type="text" id="empresa-fantasia" name="nombre_fantasia" class="campo-control" placeholder="Ej. SegurInt">
+      </div>
+
+      <div class="campo-grupo">
+        <label for="empresa-rut" class="campo-etiqueta">RUT / Identificador tributario *</label>
+        <input type="text" id="empresa-rut" name="rut_identificador" class="campo-control texto-mono" placeholder="Ej. 77.123.456-K" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="empresa-correo" class="campo-etiqueta">Correo de contacto *</label>
+        <input type="email" id="empresa-correo" name="correo_contacto" class="campo-control" placeholder="contacto@empresa.cl" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="empresa-telefono" class="campo-etiqueta">Teléfono de contacto</label>
+        <input type="text" id="empresa-telefono" name="telefono_contacto" class="campo-control" placeholder="+56 9 1234 5678">
+      </div>
+    </div>
+
+    <fieldset class="fieldset-opcional">
+      <legend class="fieldset-opcional__titulo">Administrador inicial de la empresa (opcional)</legend>
+      <p class="celda-secundaria" style="margin-bottom: 0.85rem;">
+        Si completas usuario y contraseña, se creará automáticamente el primer usuario con rol <strong>Administrador de Empresa</strong>.
+      </p>
+      <div class="grid-formulario">
+        <div class="campo-grupo">
+          <label for="empresa-admin-user" class="campo-etiqueta">Usuario administrador</label>
+          <input type="text" id="empresa-admin-user" name="admin_username" class="campo-control" autocomplete="off" placeholder="ej. admin.empresa">
+        </div>
+
+        <div class="campo-grupo">
+          <label for="empresa-admin-nombre" class="campo-etiqueta">Nombre completo</label>
+          <input type="text" id="empresa-admin-nombre" name="admin_nombre" class="campo-control" placeholder="Ej. Carolina Soto">
+        </div>
+
+        <div class="campo-grupo">
+          <label for="empresa-admin-pass" class="campo-etiqueta">Contraseña inicial (mín. 10 caracteres)</label>
+          <input type="password" id="empresa-admin-pass" name="admin_password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="••••••••••">
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-empresa">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Crear empresa</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Modal Nativo: Nuevo Plan -->
+<dialog id="modal-crear-plan" class="modal-centriq" aria-labelledby="titulo-modal-plan">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-plan" class="modal-centriq__titulo">Crear plan de suscripción</h3>
+      <p class="modal-centriq__subtitulo">Define los límites operativos y la tarifa mensual en CLP.</p>
+    </div>
+    <button
+      type="button"
+      class="modal-centriq__cerrar"
+      data-cerrar-modal="modal-crear-plan"
+      aria-label="Cerrar modal"
+    >
+      &times;
+    </button>
+  </div>
+  <form
+    class="modal-centriq__cuerpo"
+    hx-post="/superadmin/planes/crear/"
+    hx-target="#contenedor-tabla-planes"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-superadmin"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="plan-codigo" class="campo-etiqueta">Código único *</label>
+        <input type="text" id="plan-codigo" name="codigo" class="campo-control texto-mono" placeholder="Ej. PLAN-PRO" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="plan-nombre" class="campo-etiqueta">Nombre del plan *</label>
+        <input type="text" id="plan-nombre" name="nombre" class="campo-control" placeholder="Ej. Plan Profesional" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="plan-precio" class="campo-etiqueta">Precio mensual (CLP) *</label>
+        <input type="number" id="plan-precio" name="precio_mensual_clp" min="0" step="1" class="campo-control" placeholder="Ej. 149900" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="plan-instalaciones" class="campo-etiqueta">Máx. instalaciones *</label>
+        <input type="number" id="plan-instalaciones" name="max_instalaciones" min="1" value="5" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="plan-puntos" class="campo-etiqueta">Máx. puntos QR *</label>
+        <input type="number" id="plan-puntos" name="max_puntos_control" min="1" value="50" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="plan-guardias" class="campo-etiqueta">Máx. guardias *</label>
+        <input type="number" id="plan-guardias" name="max_guardias" min="1" value="25" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="plan-descripcion" class="campo-etiqueta">Descripción</label>
+        <textarea id="plan-descripcion" name="descripcion" rows="2" class="campo-control" placeholder="Alcance comercial y características incluidas (opcional)"></textarea>
+      </div>
+    </div>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-crear-plan">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar plan</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Modal Nativo: Editar Contrato -->
+<dialog id="modal-editar-contrato" class="modal-centriq" aria-labelledby="titulo-modal-editar-contrato">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-contrato" class="modal-centriq__titulo">Editar contrato de suscripción</h3>
+      <p class="modal-centriq__subtitulo">Actualiza el plan, vigencia o parámetros de bloqueo del contrato.</p>
+    </div>
+    <button
+      type="button"
+      class="modal-centriq__cerrar"
+      data-cerrar-modal="modal-editar-contrato"
+      aria-label="Cerrar modal"
+    >
+      &times;
+    </button>
+  </div>
+  <form
+    id="form-editar-contrato"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-contratos"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-contratos"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="editar-contrato-empresa" class="campo-etiqueta">Empresa cliente</label>
+        <input type="text" id="editar-contrato-empresa" class="campo-control" readonly disabled>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-contrato-plan" class="campo-etiqueta">Plan SaaS *</label>
+        <select id="editar-contrato-plan" name="plan_id" class="campo-control" required>
+          {% for pl in planes %}
+          <option value="{{ pl.id }}">
+            {{ pl.nombre }} ({{ pl.codigo }}) — ${{ pl.precio_mensual_clp }} CLP
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-contrato-estado" class="campo-etiqueta">Estado *</label>
+        <select id="editar-contrato-estado" name="estado" class="campo-control" required>
+          <option value="ACTIVO">Activo</option>
+          <option value="POR_VENCER">Por vencer</option>
+          <option value="SUSPENDIDO">Suspendido</option>
+          <option value="VENCIDO">Vencido</option>
+        </select>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-contrato-dias-aviso" class="campo-etiqueta">Días de aviso previo *</label>
+        <input type="number" id="editar-contrato-dias-aviso" name="dias_aviso_previo" min="1" max="180" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-contrato-inicio" class="campo-etiqueta">Fecha de inicio *</label>
+        <input type="date" id="editar-contrato-inicio" name="fecha_inicio" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-contrato-vencimiento" class="campo-etiqueta">Fecha de vencimiento *</label>
+        <input type="date" id="editar-contrato-vencimiento" name="fecha_vencimiento" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" id="editar-contrato-bloqueo" name="bloqueo_automatico" value="true">
+          <span>Activar bloqueo automático operativo al vencer el contrato</span>
+        </label>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="editar-contrato-observaciones" class="campo-etiqueta">Observaciones</label>
+        <textarea id="editar-contrato-observaciones" name="observaciones" rows="2" class="campo-control"></textarea>
+      </div>
+    </div>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-contrato">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Modal Nativo: Editar Empresa -->
+<dialog id="modal-editar-empresa" class="modal-centriq" aria-labelledby="titulo-modal-editar-empresa">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-empresa" class="modal-centriq__titulo">Editar empresa cliente</h3>
+      <p class="modal-centriq__subtitulo">Actualiza los datos corporativos y de contacto de la empresa.</p>
+    </div>
+    <button
+      type="button"
+      class="modal-centriq__cerrar"
+      data-cerrar-modal="modal-editar-empresa"
+      aria-label="Cerrar modal"
+    >
+      &times;
+    </button>
+  </div>
+  <form
+    id="form-editar-empresa"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-empresas"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-superadmin"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="editar-empresa-razon" class="campo-etiqueta">Razón social *</label>
+        <input type="text" id="editar-empresa-razon" name="razon_social" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-empresa-fantasia" class="campo-etiqueta">Nombre de fantasía</label>
+        <input type="text" id="editar-empresa-fantasia" name="nombre_fantasia" class="campo-control">
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-empresa-rut" class="campo-etiqueta">RUT / Identificador tributario *</label>
+        <input type="text" id="editar-empresa-rut" name="rut_identificador" class="campo-control texto-mono" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-empresa-correo" class="campo-etiqueta">Correo de contacto *</label>
+        <input type="email" id="editar-empresa-correo" name="correo_contacto" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-empresa-telefono" class="campo-etiqueta">Teléfono de contacto</label>
+        <input type="text" id="editar-empresa-telefono" name="telefono_contacto" class="campo-control">
+      </div>
+    </div>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-empresa">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Modal Nativo: Editar Plan -->
+<dialog id="modal-editar-plan" class="modal-centriq" aria-labelledby="titulo-modal-editar-plan">
+  <div class="modal-centriq__cabecera">
+    <div>
+      <h3 id="titulo-modal-editar-plan" class="modal-centriq__titulo">Editar plan de suscripción</h3>
+      <p class="modal-centriq__subtitulo">Ajusta el nombre, tarifa, límites operativos o disponibilidad del plan.</p>
+    </div>
+    <button
+      type="button"
+      class="modal-centriq__cerrar"
+      data-cerrar-modal="modal-editar-plan"
+      aria-label="Cerrar modal"
+    >
+      &times;
+    </button>
+  </div>
+  <form
+    id="form-editar-plan"
+    class="modal-centriq__cuerpo"
+    hx-post=""
+    hx-target="#contenedor-tabla-planes"
+    hx-swap="innerHTML"
+    hx-indicator="#indicador-superadmin"
+  >
+    {% csrf_token %}
+    <div class="grid-formulario">
+      <div class="campo-grupo">
+        <label for="editar-plan-codigo" class="campo-etiqueta">Código único *</label>
+        <input type="text" id="editar-plan-codigo" name="codigo" class="campo-control texto-mono" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-plan-nombre" class="campo-etiqueta">Nombre del plan *</label>
+        <input type="text" id="editar-plan-nombre" name="nombre" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-plan-precio" class="campo-etiqueta">Precio mensual (CLP) *</label>
+        <input type="number" id="editar-plan-precio" name="precio_mensual_clp" min="0" step="1" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-plan-instalaciones" class="campo-etiqueta">Máx. instalaciones *</label>
+        <input type="number" id="editar-plan-instalaciones" name="max_instalaciones" min="1" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-plan-puntos" class="campo-etiqueta">Máx. puntos QR *</label>
+        <input type="number" id="editar-plan-puntos" name="max_puntos_control" min="1" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo">
+        <label for="editar-plan-guardias" class="campo-etiqueta">Máx. guardias *</label>
+        <input type="number" id="editar-plan-guardias" name="max_guardias" min="1" class="campo-control" required>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label for="editar-plan-descripcion" class="campo-etiqueta">Descripción</label>
+        <textarea id="editar-plan-descripcion" name="descripcion" rows="2" class="campo-control"></textarea>
+      </div>
+
+      <div class="campo-grupo campo-grupo--completo">
+        <label class="campo-checkbox">
+          <input type="checkbox" id="editar-plan-activo" name="activo" value="true">
+          <span>Plan activo y disponible para nuevos contratos</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="modal-centriq__pie">
+      <button type="button" class="btn btn-secundario" data-cerrar-modal="modal-editar-plan">Cancelar</button>
+      <button type="submit" class="btn btn-primario">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+  (function () {
+    "use strict";
+
+    function activarTab(panelId) {
+      var botones = document.querySelectorAll("[data-tab-target]");
+      botones.forEach(function (btn) {
+        var objetivo = btn.getAttribute("data-tab-target");
+        var activo = objetivo === panelId;
+        btn.classList.toggle("activo", activo);
+        btn.setAttribute("aria-selected", activo ? "true" : "false");
+        var panel = document.getElementById(objetivo);
+        if (panel) {
+          panel.hidden = !activo;
+        }
+      });
+    }
+
+    function abrirModalEdicion(modalId, formId, urlPost) {
+      var modal = document.getElementById(modalId);
+      var form = document.getElementById(formId);
+      if (!modal || !form) return;
+      form.setAttribute("hx-post", urlPost);
+      if (window.htmx) {
+        window.htmx.process(form);
+      }
+      if (typeof modal.showModal === "function") {
+        modal.showModal();
+      }
+    }
+
+    document.addEventListener("click", function (evento) {
+      var tabBtn = evento.target.closest("[data-tab-target]");
+      if (tabBtn) {
+        activarTab(tabBtn.getAttribute("data-tab-target"));
+        return;
+      }
+
+      var abrirModalBtn = evento.target.closest("[data-abrir-modal]");
+      if (abrirModalBtn) {
+        var modalAbrir = document.getElementById(abrirModalBtn.getAttribute("data-abrir-modal"));
+        if (modalAbrir && typeof modalAbrir.showModal === "function") {
+          modalAbrir.showModal();
+        }
+        return;
+      }
+
+      var editarContratoBtn = evento.target.closest("[data-editar-contrato]");
+      if (editarContratoBtn) {
+        var cId = editarContratoBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-contrato-empresa").value = editarContratoBtn.getAttribute("data-empresa") || "";
+        document.getElementById("editar-contrato-plan").value = editarContratoBtn.getAttribute("data-plan-id") || "";
+        document.getElementById("editar-contrato-inicio").value = editarContratoBtn.getAttribute("data-fecha-inicio") || "";
+        document.getElementById("editar-contrato-vencimiento").value = editarContratoBtn.getAttribute("data-fecha-vencimiento") || "";
+        document.getElementById("editar-contrato-estado").value = editarContratoBtn.getAttribute("data-estado") || "ACTIVO";
+        document.getElementById("editar-contrato-dias-aviso").value = editarContratoBtn.getAttribute("data-dias-aviso") || "15";
+        document.getElementById("editar-contrato-bloqueo").checked = editarContratoBtn.getAttribute("data-bloqueo-automatico") === "true";
+        document.getElementById("editar-contrato-observaciones").value = editarContratoBtn.getAttribute("data-observaciones") || "";
+        abrirModalEdicion("modal-editar-contrato", "form-editar-contrato", "/superadmin/contratos/" + cId + "/editar/");
+        return;
+      }
+
+      var editarEmpresaBtn = evento.target.closest("[data-editar-empresa]");
+      if (editarEmpresaBtn) {
+        var eId = editarEmpresaBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-empresa-razon").value = editarEmpresaBtn.getAttribute("data-razon-social") || "";
+        document.getElementById("editar-empresa-fantasia").value = editarEmpresaBtn.getAttribute("data-nombre-fantasia") || "";
+        document.getElementById("editar-empresa-rut").value = editarEmpresaBtn.getAttribute("data-rut") || "";
+        document.getElementById("editar-empresa-correo").value = editarEmpresaBtn.getAttribute("data-correo") || "";
+        document.getElementById("editar-empresa-telefono").value = editarEmpresaBtn.getAttribute("data-telefono") || "";
+        abrirModalEdicion("modal-editar-empresa", "form-editar-empresa", "/superadmin/empresas/" + eId + "/editar/");
+        return;
+      }
+
+      var editarPlanBtn = evento.target.closest("[data-editar-plan]");
+      if (editarPlanBtn) {
+        var pId = editarPlanBtn.getAttribute("data-id") || "";
+        document.getElementById("editar-plan-codigo").value = editarPlanBtn.getAttribute("data-codigo") || "";
+        document.getElementById("editar-plan-nombre").value = editarPlanBtn.getAttribute("data-nombre") || "";
+        document.getElementById("editar-plan-precio").value = editarPlanBtn.getAttribute("data-precio") || "0";
+        document.getElementById("editar-plan-instalaciones").value = editarPlanBtn.getAttribute("data-max-instalaciones") || "1";
+        document.getElementById("editar-plan-puntos").value = editarPlanBtn.getAttribute("data-max-puntos") || "1";
+        document.getElementById("editar-plan-guardias").value = editarPlanBtn.getAttribute("data-max-guardias") || "1";
+        document.getElementById("editar-plan-descripcion").value = editarPlanBtn.getAttribute("data-descripcion") || "";
+        document.getElementById("editar-plan-activo").checked = editarPlanBtn.getAttribute("data-activo") === "true";
+        abrirModalEdicion("modal-editar-plan", "form-editar-plan", "/superadmin/planes/" + pId + "/editar/");
+        return;
+      }
+
+      var cerrarModalBtn = evento.target.closest("[data-cerrar-modal]");
+      if (cerrarModalBtn) {
+        var modalCerrar = document.getElementById(cerrarModalBtn.getAttribute("data-cerrar-modal"));
+        if (modalCerrar && typeof modalCerrar.close === "function") {
+          modalCerrar.close();
+        }
+        return;
+      }
+
+      if (evento.target.matches("dialog.modal-centriq")) {
+        evento.target.close();
+      }
+    });
+
+    document.addEventListener("htmx:afterRequest", function (evento) {
+      if (!evento.detail || !evento.detail.successful) return;
+      var elemento = evento.detail.elt || evento.target;
+      if (!elemento || elemento.tagName !== "FORM") return;
+      var modal = elemento.closest("dialog.modal-centriq");
+      if (modal && typeof modal.close === "function") {
+        elemento.reset();
+        modal.close();
+      }
+    });
+  })();
+</script>
+{% endblock %}

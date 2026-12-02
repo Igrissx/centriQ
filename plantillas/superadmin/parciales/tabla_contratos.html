@@ -1,0 +1,150 @@
+{% if contratos %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Empresa cliente</th>
+        <th>Plan SaaS</th>
+        <th>Límites contratados</th>
+        <th>Vigencia</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for contrato in contratos %}
+      <tr>
+        <td>
+          <div class="celda-principal">
+            {{ contrato.empresa.nombre_fantasia|default:contrato.empresa.razon_social }}
+          </div>
+          <div class="celda-secundaria">
+            <span class="texto-mono">{{ contrato.empresa.rut_identificador }}</span>
+            {% if contrato.empresa.correo_contacto %}
+              · {{ contrato.empresa.correo_contacto }}
+            {% endif %}
+          </div>
+        </td>
+
+        <td>
+          <div class="celda-principal">{{ contrato.plan.nombre }}</div>
+          <div class="celda-secundaria">
+            Código <span class="texto-mono">{{ contrato.plan.codigo }}</span>
+          </div>
+        </td>
+
+        <td>
+          <div class="lista-limites">
+            <span class="pildora-limite" title="Máximo de instalaciones">
+              Inst: <strong>{{ contrato.plan.max_instalaciones }}</strong>
+            </span>
+            <span class="pildora-limite" title="Máximo de puntos de control QR">
+              QR: <strong>{{ contrato.plan.max_puntos_control }}</strong>
+            </span>
+            <span class="pildora-limite" title="Máximo de guardias activos">
+              Guardias: <strong>{{ contrato.plan.max_guardias }}</strong>
+            </span>
+          </div>
+        </td>
+
+        <td>
+          <div class="celda-principal">
+            {{ contrato.fecha_inicio|date:"d/m/Y" }} — {{ contrato.fecha_vencimiento|date:"d/m/Y" }}
+          </div>
+          <div class="celda-secundaria">
+            Aviso previo: {{ contrato.dias_aviso_previo }} días
+            {% if contrato.bloqueo_automatico %} · Bloqueo auto{% endif %}
+          </div>
+        </td>
+
+        <td>
+          {% if contrato.estado == "ACTIVO" %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>Activo</span>
+          {% elif contrato.estado == "POR_VENCER" %}
+            <span class="badge badge--alerta"><span class="badge__punto"></span>Por vencer</span>
+          {% elif contrato.estado == "SUSPENDIDO" %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>Suspendido</span>
+          {% else %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>{{ contrato.get_estado_display|default:"Vencido" }}</span>
+          {% endif %}
+        </td>
+
+        <td>
+          <div class="acciones-fila">
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-editar-contrato
+              data-id="{{ contrato.id }}"
+              data-empresa="{{ contrato.empresa.nombre_fantasia|default:contrato.empresa.razon_social }} ({{ contrato.empresa.rut_identificador }})"
+              data-plan-id="{{ contrato.plan.id }}"
+              data-fecha-inicio="{{ contrato.fecha_inicio|date:'Y-m-d' }}"
+              data-fecha-vencimiento="{{ contrato.fecha_vencimiento|date:'Y-m-d' }}"
+              data-estado="{{ contrato.estado }}"
+              data-dias-aviso="{{ contrato.dias_aviso_previo }}"
+              data-bloqueo-automatico="{% if contrato.bloqueo_automatico %}true{% else %}false{% endif %}"
+              data-observaciones="{{ contrato.observaciones|default:'' }}"
+            >
+              Editar
+            </button>
+            {% if contrato.estado == "SUSPENDIDO" or contrato.estado == "VENCIDO" %}
+            <button
+              type="button"
+              class="btn btn-sm btn-ok-contorno"
+              hx-post="/superadmin/contratos/{{ contrato.id }}/estado/"
+              hx-vals='{"estado": "ACTIVO"}'
+              hx-target="#contenedor-tabla-contratos"
+              hx-swap="innerHTML"
+              hx-indicator="#indicador-contratos"
+              hx-confirm="¿Reactivar el contrato de {{ contrato.empresa }}?"
+              data-confirmar-titulo="Reactivar contrato SaaS"
+              data-confirmar-texto="Se habilitará nuevamente el acceso a instalaciones, puntos QR, guardias y sincronización de rondas para {{ contrato.empresa }}."
+              data-confirmar-boton="Sí, reactivar"
+              data-confirmar-tipo="primario"
+              data-toast-exito="Contrato de {{ contrato.empresa }} reactivado."
+            >
+              Reactivar
+            </button>
+            {% else %}
+            <button
+              type="button"
+              class="btn btn-sm btn-peligro-contorno"
+              hx-post="/superadmin/contratos/{{ contrato.id }}/estado/"
+              hx-vals='{"estado": "SUSPENDIDO"}'
+              hx-target="#contenedor-tabla-contratos"
+              hx-swap="innerHTML"
+              hx-indicator="#indicador-contratos"
+              hx-confirm="¿Suspender el contrato de {{ contrato.empresa }}?"
+              data-confirmar-titulo="Suspender contrato SaaS"
+              data-confirmar-texto="Al suspender el contrato de {{ contrato.empresa }}, se bloqueará de inmediato la creación de puntos QR y el registro de nuevas rondas."
+              data-confirmar-boton="Sí, suspender"
+              data-confirmar-tipo="peligro"
+              data-toast-exito="Contrato de {{ contrato.empresa }} suspendido."
+            >
+              Suspender
+            </button>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay contratos para mostrar</div>
+  <p class="estado-vacio__texto">
+    Ajusta los filtros de búsqueda o registra el primer contrato de suscripción para una empresa cliente.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST %}
+<span id="contador-tab-contratos" class="tab-superadmin__contador" hx-swap-oob="true">{{ contratos|length }}</span>
+{% endif %}

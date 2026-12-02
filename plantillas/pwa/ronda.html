@@ -1,0 +1,346 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="description" content="CentriQ Guardia — Control de rondas Offline-First con códigos QR y GPS.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CentriQ">
+  <meta name="application-name" content="CentriQ">
+  <title>CentriQ Guardia — Ronda en Terreno</title>
+  <link rel="manifest" href="/pwa/manifest.json">
+  <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-32x32.png' %}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}">
+</head>
+<body
+  data-empresa-id="{{ request.user.empresa_id|default:'' }}"
+  data-usuario-nombre="{{ request.user.get_full_name|default:request.user.username }}"
+  data-logout-url="/cuentas/salir/"
+>
+  <!-- Barra superior fija con indicador permanente de red y pendientes -->
+  <header class="barra-superior">
+    <div class="barra-superior__fila">
+      <div class="marca-pwa">
+        <img
+          src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
+          alt="CentriQ Guardia"
+          class="marca-pwa__logo"
+        >
+        <p id="resumen-guardia" class="resumen-guardia">
+          {{ request.user.get_full_name|default:request.user.username|default:"Guardia en terreno" }}
+        </p>
+      </div>
+
+      <button
+        type="button"
+        id="btn-cerrar-sesion"
+        class="btn btn--secundario btn--chico"
+        aria-label="Cerrar sesión y limpiar datos locales"
+      >
+        Salir
+      </button>
+    </div>
+
+    <div class="barra-superior__fila">
+      <div
+        id="indicador-red"
+        class="insignia-red insignia-red--en-linea"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="insignia-red__punto" aria-hidden="true"></span>
+        <span id="indicador-red-texto">En línea</span>
+      </div>
+
+      <button
+        type="button"
+        id="btn-sincronizar-manual"
+        class="btn btn--primario btn--chico"
+      >
+        Sincronizar
+      </button>
+    </div>
+  </header>
+
+  <main class="contenedor-pwa">
+    <!-- Banner de estado de contrato SaaS (Suspendido / Vencido / Por vencer) -->
+    <div id="banner-contrato" class="banner-alerta" role="alert" hidden></div>
+
+    <!-- VISTA 1: TURNO ACTIVO Y PUNTOS DE CONTROL -->
+    <section data-panel="ronda" aria-label="Turno y puntos de control">
+      <div class="tarjeta">
+        <div class="fila-espaciada">
+          <h2 class="tarjeta__titulo" style="margin-bottom: 0;">Turno Activo</h2>
+          <button
+            type="button"
+            id="btn-actualizar-precarga"
+            class="btn btn--secundario btn--chico"
+          >
+            Actualizar precarga
+          </button>
+        </div>
+
+        <div class="campo" style="margin-top: 12px;">
+          <label for="selector-turno" class="campo__etiqueta">Seleccionar turno asignado</label>
+          <select id="selector-turno" class="campo__select">
+            <option value="">Cargando turnos precargados...</option>
+          </select>
+        </div>
+
+        <div id="info-instalacion"></div>
+
+        <div style="margin-top: 14px;">
+          <button
+            type="button"
+            id="btn-ir-escanear"
+            class="btn btn--primario btn--ancho"
+          >
+            Escanear Punto QR
+          </button>
+        </div>
+      </div>
+
+      <div class="tarjeta">
+        <h2 class="tarjeta__titulo">Puntos de Control de la Ronda</h2>
+        <div id="lista-puntos-control" class="lista-tarjetas">
+          <p class="estado-vacio">Cargando puntos de control...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISTA 2: ESCÁNER QR Y CONFIRMACIÓN DE MARCAJE OFFLINE -->
+    <section data-panel="escanear" aria-label="Escáner QR de puntos de control" hidden>
+      <div class="tarjeta">
+        <h2 class="tarjeta__titulo">Escáner QR Offline</h2>
+        <p class="texto-secundario" style="margin-bottom: 12px;">
+          Apunta la cámara trasera al código QR firmado del punto de control. La validación SHA-256 funciona sin internet.
+        </p>
+
+        <div id="visor-lector-qr" class="visor-qr" aria-label="Visor de cámara QR"></div>
+
+        <button
+          type="button"
+          id="btn-toggle-camara"
+          class="btn btn--primario btn--ancho"
+        >
+          Iniciar cámara QR
+        </button>
+
+        <div id="resultado-validacion-qr" class="caja-validacion" hidden></div>
+
+        <!-- Formulario de confirmación tras validar el QR -->
+        <form id="form-confirmar-marcaje" hidden>
+          <p id="estado-gps-marcaje" class="texto-micro" style="margin-bottom: 10px;"></p>
+
+          <p id="aviso-foto-requerida" class="etiqueta etiqueta--ambar" style="margin-bottom: 10px;" hidden>
+            Este punto requiere fotografía obligatoria
+          </p>
+
+          <div class="campo">
+            <label for="input-foto-marcaje" class="campo__etiqueta">
+              Fotografía de evidencia (se comprime automáticamente)
+            </label>
+            <input
+              type="file"
+              id="input-foto-marcaje"
+              class="campo__archivo"
+              accept="image/*"
+              capture="environment"
+            >
+            <p id="meta-foto-marcaje" class="texto-micro"></p>
+            <img id="preview-foto-marcaje" class="preview-foto" alt="Vista previa de evidencia" hidden>
+          </div>
+
+          <div class="campo">
+            <label for="input-observacion-marcaje" class="campo__etiqueta">
+              Observación del punto (opcional)
+            </label>
+            <textarea
+              id="input-observacion-marcaje"
+              class="campo__textarea"
+              placeholder="Ej. Puerta cerrada con candado, iluminación normal."
+              maxlength="300"
+            ></textarea>
+          </div>
+
+          <button type="submit" class="btn btn--primario btn--ancho">
+            Guardar Marcaje
+          </button>
+        </form>
+
+        <!-- Contingencia en caso de cámara no disponible -->
+        <details class="detalles-contingencia">
+          <summary>Ingreso de contingencia (si la cámara falla)</summary>
+          <form id="form-qr-manual">
+            <div class="campo">
+              <label for="input-qr-manual" class="campo__etiqueta">Token QR firmado</label>
+              <input
+                type="text"
+                id="input-qr-manual"
+                class="campo__entrada"
+                placeholder="empresa|instalacion|punto|firma"
+                autocomplete="off"
+              >
+            </div>
+            <button type="submit" class="btn btn--secundario btn--ancho">
+              Validar código manualmente
+            </button>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <!-- VISTA 3: REPORTE DE NOVEDAD CON FOTO COMPRIMIDA -->
+    <section data-panel="novedad" aria-label="Reportar novedad de ronda" hidden>
+      <div class="tarjeta">
+        <h2 class="tarjeta__titulo">Reportar Novedad en Terreno</h2>
+        <form id="form-novedad">
+          <div class="campo">
+            <label for="select-novedad-categoria" class="campo__etiqueta">Categoría</label>
+            <select id="select-novedad-categoria" class="campo__select">
+              <option value="INCIDENCIA_OPERATIVA">Incidencia operativa</option>
+              <option value="ACCESO_NO_AUTORIZADO">Acceso no autorizado</option>
+              <option value="DANO_INFRAESTRUCTURA">Daño a infraestructura</option>
+              <option value="FALLA_ILUMINACION">Falla de iluminación / cierre</option>
+              <option value="EMERGENCIA_SEGURIDAD">Emergencia de seguridad</option>
+            </select>
+          </div>
+
+          <div class="campo">
+            <label for="select-novedad-severidad" class="campo__etiqueta">Severidad</label>
+            <select id="select-novedad-severidad" class="campo__select">
+              <option value="BAJA">Baja</option>
+              <option value="MEDIA" selected>Media</option>
+              <option value="ALTA">Alta (alerta prioritaria)</option>
+              <option value="CRITICA">Crítica (alerta inmediata)</option>
+            </select>
+          </div>
+
+          <div class="campo">
+            <label for="input-novedad-titulo" class="campo__etiqueta">Título breve</label>
+            <input
+              type="text"
+              id="input-novedad-titulo"
+              class="campo__entrada"
+              placeholder="Ej. Portón norte sin seguro"
+              maxlength="120"
+              required
+            >
+          </div>
+
+          <div class="campo">
+            <label for="input-novedad-descripcion" class="campo__etiqueta">Descripción detallada</label>
+            <textarea
+              id="input-novedad-descripcion"
+              class="campo__textarea"
+              placeholder="Describe qué ocurrió, ubicación exacta y acción tomada."
+              maxlength="1000"
+              required
+            ></textarea>
+          </div>
+
+          <div class="campo">
+            <label for="input-foto-novedad" class="campo__etiqueta">
+              Fotografía de respaldo (compresión máx. 800px JPEG)
+            </label>
+            <input
+              type="file"
+              id="input-foto-novedad"
+              class="campo__archivo"
+              accept="image/*"
+              capture="environment"
+            >
+            <p id="meta-foto-novedad" class="texto-micro"></p>
+            <img id="preview-foto-novedad" class="preview-foto" alt="Vista previa de novedad" hidden>
+          </div>
+
+          <button type="submit" class="btn btn--primario btn--ancho">
+            Guardar Novedad
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- VISTA 4: COLA OFFLINE E HISTORIAL LOCAL -->
+    <section data-panel="cola" aria-label="Cola de sincronización e historial" hidden>
+      <div class="tarjeta">
+        <h2 class="tarjeta__titulo">Pendientes de Sincronización</h2>
+        <div id="lista-cola-pendientes" class="lista-tarjetas">
+          <p class="estado-vacio">Sin registros pendientes.</p>
+        </div>
+      </div>
+
+      <div class="tarjeta">
+        <h2 class="tarjeta__titulo">Actividad Reciente en Dispositivo</h2>
+        <div id="lista-historial-reciente" class="lista-tarjetas">
+          <p class="estado-vacio">Sin actividad registrada aún.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Notificaciones flotantes -->
+  <div id="zona-notificaciones" class="zona-notificaciones" aria-live="polite"></div>
+
+  <!-- Navegación inferior táctil -->
+  <nav class="barra-tabs" role="tablist" aria-label="Navegación principal del guardia">
+    <button
+      type="button"
+      class="tab-inferior__btn tab-inferior__btn--activo"
+      role="tab"
+      aria-selected="true"
+      data-tab="ronda"
+    >
+      <span class="tab-inferior__icono" aria-hidden="true">&#9776;</span>
+      <span>Ronda</span>
+    </button>
+
+    <button
+      type="button"
+      class="tab-inferior__btn"
+      role="tab"
+      aria-selected="false"
+      data-tab="escanear"
+    >
+      <span class="tab-inferior__icono" aria-hidden="true">&#9635;</span>
+      <span>Escanear</span>
+    </button>
+
+    <button
+      type="button"
+      class="tab-inferior__btn"
+      role="tab"
+      aria-selected="false"
+      data-tab="novedad"
+    >
+      <span class="tab-inferior__icono" aria-hidden="true">&#9888;</span>
+      <span>Novedad</span>
+    </button>
+
+    <button
+      type="button"
+      class="tab-inferior__btn"
+      role="tab"
+      aria-selected="false"
+      data-tab="cola"
+    >
+      <span class="tab-inferior__icono" aria-hidden="true">&#8635;</span>
+      <span>Cola</span>
+      <span id="contador-cola-tab" class="tab-inferior__contador" hidden>0</span>
+    </button>
+  </nav>
+
+  <!-- Librería ligera html5-qrcode (cacheada por sw.js tras primera carga) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <!-- Orquestador ES6 modular Offline-First -->
+  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}"></script>
+</body>
+</html>
