@@ -33,26 +33,26 @@ import {
   obtenerItemCola,
   obtenerRondaActiva,
   obtenerUltimaEmpresaActiva,
-} from "./base_datos_local.js?v=12";
-import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=12";
+} from "./base_datos_local.js?v=13";
+import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=13";
 import {
   ControladorGrabadorAudio,
   MAX_SEGUNDOS_AUDIO,
   formatearDuracionAudio,
   soportaGrabacionAudio,
-} from "./grabador_audio.js?v=12";
+} from "./grabador_audio.js?v=13";
 import {
   ControladorLectorQr,
   calcularPinHash,
   obtenerPosicionGps,
   validarQrOffline,
-} from "./lector_qr.js?v=12";
+} from "./lector_qr.js?v=13";
 import {
   iniciarObservadorRed,
   precargarDatosMovil,
   sincronizarPendientes,
   vincularDispositivo,
-} from "./sincronizador.js?v=12";
+} from "./sincronizador.js?v=13";
 
 const DURACION_BIENVENIDA_MS = 1200;
 const MAX_FOTOS_POR_NOVEDAD = 5;
@@ -2729,19 +2729,26 @@ function vincularEventosInterfaz() {
     manejarMarcarSinNovedad();
   });
 
-  // Fotos múltiples de evidencia en marcaje (botón compacto -> input file oculto)
+  // Fotos múltiples de evidencia en marcaje (cámara directa + galería opcional)
   el("btn-agregar-foto-marcaje")?.addEventListener("click", () => {
     el("input-foto-marcaje")?.click();
   });
 
-  el("input-foto-marcaje")?.addEventListener("change", async (ev) => {
+  el("btn-galeria-foto-marcaje")?.addEventListener("click", () => {
+    el("input-galeria-marcaje")?.click();
+  });
+
+  const manejarSeleccionFotosMarcaje = async (ev) => {
     const archivos = ev.target.files;
     if (!archivos || archivos.length === 0) {
       return;
     }
     await agregarArchivosFotos(archivos, "marcaje");
     ev.target.value = "";
-  });
+  };
+
+  el("input-foto-marcaje")?.addEventListener("change", manejarSeleccionFotosMarcaje);
+  el("input-galeria-marcaje")?.addEventListener("change", manejarSeleccionFotosMarcaje);
 
   el("form-confirmar-marcaje")?.addEventListener("submit", manejarSiguientePunto);
 
@@ -2749,19 +2756,26 @@ function vincularEventosInterfaz() {
     manejarTerminarRondaDesdePaso();
   });
 
-  // Fotos múltiples de evidencia en novedad (botón compacto -> input file oculto)
+  // Fotos múltiples de evidencia en novedad (cámara directa + galería opcional)
   el("btn-agregar-foto-novedad")?.addEventListener("click", () => {
     el("input-foto-novedad")?.click();
   });
 
-  el("input-foto-novedad")?.addEventListener("change", async (ev) => {
+  el("btn-galeria-foto-novedad")?.addEventListener("click", () => {
+    el("input-galeria-novedad")?.click();
+  });
+
+  const manejarSeleccionFotosNovedad = async (ev) => {
     const archivos = ev.target.files;
     if (!archivos || archivos.length === 0) {
       return;
     }
     await agregarArchivosFotos(archivos, "novedad");
     ev.target.value = "";
-  });
+  };
+
+  el("input-foto-novedad")?.addEventListener("change", manejarSeleccionFotosNovedad);
+  el("input-galeria-novedad")?.addEventListener("change", manejarSeleccionFotosNovedad);
 
   // Controles compactos de grabación de audio (MediaRecorder) para marcaje y novedad
   vincularControlesAudio("marcaje");

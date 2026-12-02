@@ -15,8 +15,8 @@ import {
   obtenerAudioEvidencia,
   obtenerOGenerarDispositivoId,
   obtenerPrecarga,
-} from "./base_datos_local.js?v=12";
-import { blobABase64, normalizarMimeAudio } from "./grabador_audio.js?v=12";
+} from "./base_datos_local.js?v=13";
+import { blobABase64, normalizarMimeAudio } from "./grabador_audio.js?v=13";
 
 export const URL_VINCULAR_DISPOSITIVO = "/api/v1/movil/dispositivo/vincular/";
 export const URL_PRECARGA = "/api/v1/movil/precarga/";

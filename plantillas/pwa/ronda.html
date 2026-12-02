@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
   <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
-  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=12">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=13">
 </head>
 <body
   data-empresa-id="{% if request.user.is_authenticated %}{{ request.user.empresa_id|default:'' }}{% endif %}"
@@ -297,11 +297,18 @@
                   maxlength="300"
                 ></textarea>
 
-                <!-- Fila horizontal compacta: Foto (0/5) + Audio -->
+                <!-- Fila horizontal compacta: Cámara Foto (0/5) + Galería + Audio -->
                 <div class="fila-media-compacta">
                   <input
                     type="file"
                     id="input-foto-marcaje"
+                    accept="image/*"
+                    capture="environment"
+                    hidden
+                  >
+                  <input
+                    type="file"
+                    id="input-galeria-marcaje"
                     accept="image/*"
                     multiple
                     hidden
@@ -312,6 +319,16 @@
                     class="btn btn--secundario btn--media"
                   >
                     📷 Foto (0/5)
+                  </button>
+
+                  <button
+                    type="button"
+                    id="btn-galeria-foto-marcaje"
+                    class="btn btn--secundario btn--media-icono"
+                    aria-label="Elegir de galería"
+                    title="Elegir de galería"
+                  >
+                    🖼️
                   </button>
 
                   <button
@@ -433,6 +450,13 @@
                 type="file"
                 id="input-foto-novedad"
                 accept="image/*"
+                capture="environment"
+                hidden
+              >
+              <input
+                type="file"
+                id="input-galeria-novedad"
+                accept="image/*"
                 multiple
                 hidden
               >
@@ -442,6 +466,16 @@
                 class="btn btn--secundario btn--media"
               >
                 📷 Foto (0/5)
+              </button>
+
+              <button
+                type="button"
+                id="btn-galeria-foto-novedad"
+                class="btn btn--secundario btn--media-icono"
+                aria-label="Elegir de galería"
+                title="Elegir de galería"
+              >
+                🖼️
               </button>
 
               <button
@@ -597,6 +631,6 @@
   <!-- Librería ligera html5-qrcode (cacheada por sw.js tras primera carga) -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <!-- Orquestador ES6 modular Offline-First -->
-  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=12"></script>
+  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=13"></script>
 </body>
 </html>
