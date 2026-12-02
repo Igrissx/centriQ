@@ -141,7 +141,7 @@
     </div>
     <div class="tarjeta-kpi__pie">
       {% if ronda.tiene_novedad %}
-        Revisar incidentes y fotografías adjuntas
+        Revisar incidentes, fotos y audios adjuntos
       {% else %}
         Sin incidentes reportados en este recorrido
       {% endif %}
@@ -190,14 +190,14 @@
             {% if registro.latitud is not None and registro.longitud is not None %}
             <button
               type="button"
-              class="orden-marcaje-btn {% if registro.novedades.all %}orden-marcaje-btn--novedad{% endif %}"
+              class="orden-marcaje-btn {% if registro.novedades.all %}orden-marcaje-btn--novedad{% elif registro.sin_novedad %}orden-marcaje-btn--sn{% endif %}"
               data-enfocar-marcaje="{{ registro.id }}"
               title="Ubicar punto #{{ forloop.counter }} en el mapa"
             >
               #{{ forloop.counter }}
             </button>
             {% else %}
-            <span class="orden-marcaje-badge" title="Sin coordenadas GPS">#{{ forloop.counter }}</span>
+            <span class="orden-marcaje-badge {% if registro.sin_novedad and not registro.novedades.all %}orden-marcaje-badge--sn{% endif %}" title="Sin coordenadas GPS">#{{ forloop.counter }}</span>
             {% endif %}
           </td>
 
@@ -264,55 +264,116 @@
           <td>
             <div class="detalle-evidencia-celda">
               {% if registro.evidencia_fotografica %}
-              <img
-                src="{{ registro.evidencia_fotografica.url }}"
-                alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
-                class="miniatura-evidencia"
+              <button
+                type="button"
+                class="galeria-foto-btn galeria-foto-btn--mini"
                 data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
                 data-evidencia-titulo="Evidencia #{{ forloop.counter }} — {{ registro.punto_control.nombre }}"
                 data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i:s' }}"
+                aria-label="Ampliar fotografía del punto {{ registro.punto_control.codigo_interno }}"
               >
+                <img
+                  src="{{ registro.evidencia_fotografica.url }}"
+                  alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
+                  class="miniatura-evidencia"
+                  loading="lazy"
+                >
+              </button>
               {% endif %}
 
               <div class="detalle-evidencia-texto">
+                {% with novs_marcaje=registro.novedades.all %}
+                {% if registro.sin_novedad and not novs_marcaje %}
+                <div class="detalle-sn-fila">
+                  <span
+                    class="badge badge--sin-novedad"
+                    title="Punto verificado y cerrado explícitamente sin novedad por el guardia"
+                  >
+                    <svg class="badge__icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                    S/N — Sin novedad
+                  </span>
+                </div>
+                {% endif %}
+
                 {% if registro.observacion %}
                 <p class="celda-secundaria" style="color: var(--texto-principal); margin-top: 0;">
                   {{ registro.observacion }}
                 </p>
                 {% endif %}
 
-                {% with novs_marcaje=registro.novedades.all %}
                 {% if novs_marcaje %}
                 <div class="detalle-novedades-inline">
                   {% for nov in novs_marcaje %}
-                  <div class="novedad-inline-item">
-                    <span class="badge {% if nov.severidad == 'CRITICA' or nov.severidad == 'ALTA' %}badge--critico{% elif nov.severidad == 'MEDIA' %}badge--alerta{% else %}badge--ok{% endif %}">
-                      {{ nov.get_severidad_display|default:nov.severidad }}
-                    </span>
-                    <strong>{{ nov.titulo }}</strong>
-                    {% if nov.descripcion %}
-                    <span>— {{ nov.descripcion }}</span>
+                  <div class="novedad-inline-item novedad-inline-item--detallada">
+                    <div class="novedad-inline-item__cabecera">
+                      <span class="badge {% if nov.severidad == 'CRITICA' or nov.severidad == 'ALTA' %}badge--critico{% elif nov.severidad == 'MEDIA' %}badge--alerta{% else %}badge--ok{% endif %}">
+                        {{ nov.get_severidad_display|default:nov.severidad }}
+                      </span>
+                      <strong>{{ nov.titulo }}</strong>
+                      {% if nov.descripcion %}
+                      <span class="novedad-inline-item__desc">— {{ nov.descripcion }}</span>
+                      {% endif %}
+                    </div>
+
+                    {% with fotos_nov=nov.galeria_fotos %}
+                    {% if fotos_nov %}
+                    <div class="galeria-evidencia-mini" aria-label="Fotografías adjuntas de la novedad">
+                      {% for foto in fotos_nov %}
+                      <button
+                        type="button"
+                        class="galeria-foto-btn galeria-foto-btn--mini"
+                        data-evidencia-url="{{ foto.url }}"
+                        data-evidencia-titulo="{{ nov.titulo }} (Foto {{ forloop.counter }} de {{ fotos_nov|length }})"
+                        data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ nov.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+                        aria-label="Ampliar fotografía {{ forloop.counter }} de {{ nov.titulo }}"
+                      >
+                        <img
+                          src="{{ foto.url }}"
+                          alt="Evidencia {{ forloop.counter }} de {{ nov.titulo }}"
+                          class="miniatura-evidencia miniatura-evidencia--sm"
+                          loading="lazy"
+                        >
+                        {% if fotos_nov|length > 1 %}
+                        <span class="galeria-foto-btn__indice">{{ forloop.counter }}</span>
+                        {% endif %}
+                      </button>
+                      {% endfor %}
+                    </div>
                     {% endif %}
-                    {% if nov.evidencia_fotografica %}
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-secundario"
-                      data-evidencia-url="{{ nov.evidencia_fotografica.url }}"
-                      data-evidencia-titulo="{{ nov.titulo }}"
-                      data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ nov.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
-                    >
-                      Ver foto
-                    </button>
+                    {% endwith %}
+
+                    {% if nov.audio_novedad %}
+                    <div class="bloque-audio-novedad bloque-audio-novedad--compacto">
+                      <div class="bloque-audio-novedad__cabecera">
+                        <svg class="bloque-audio-novedad__icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                          <line x1="12" y1="19" x2="12" y2="23"/>
+                          <line x1="8" y1="23" x2="16" y2="23"/>
+                        </svg>
+                        <span>Nota de audio</span>
+                      </div>
+                      <audio
+                        class="reproductor-audio-novedad"
+                        controls
+                        preload="metadata"
+                        src="{{ nov.audio_novedad.url }}"
+                      >
+                        Tu navegador no soporta la reproducción de audio.
+                      </audio>
+                    </div>
                     {% endif %}
                   </div>
                   {% endfor %}
                 </div>
                 {% endif %}
-                {% endwith %}
 
-                {% if not registro.evidencia_fotografica and not registro.observacion and not registro.novedades.all %}
+                {% if not registro.evidencia_fotografica and not registro.observacion and not novs_marcaje and not registro.sin_novedad %}
                 <span class="celda-secundaria">Sin observaciones</span>
                 {% endif %}
+                {% endwith %}
               </div>
             </div>
           </td>
@@ -392,15 +453,84 @@
           </p>
         </div>
 
-        {% if novedad.evidencia_fotografica %}
-        <img
-          src="{{ novedad.evidencia_fotografica.url }}"
-          alt="Fotografía de novedad: {{ novedad.titulo }}"
-          class="miniatura-evidencia--grande"
-          data-evidencia-url="{{ novedad.evidencia_fotografica.url }}"
-          data-evidencia-titulo="{{ novedad.titulo }}"
-          data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ novedad.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
-        >
+        {% with fotos=novedad.galeria_fotos %}
+        {% if fotos %}
+        <div class="galeria-novedad">
+          <div class="galeria-novedad__cabecera">
+            <span class="galeria-novedad__etiqueta">
+              {% if fotos|length == 1 %}
+                1 fotografía adjunta
+              {% else %}
+                {{ fotos|length }} fotografías adjuntas
+              {% endif %}
+            </span>
+            <span class="galeria-novedad__pista no-imprimir">Clic para ampliar</span>
+          </div>
+
+          {% if fotos|length == 1 %}
+            {% with foto=fotos.0 %}
+            <button
+              type="button"
+              class="galeria-foto-btn galeria-foto-btn--unica"
+              data-evidencia-url="{{ foto.url }}"
+              data-evidencia-titulo="{{ novedad.titulo }}"
+              data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ novedad.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+              aria-label="Ampliar fotografía de novedad: {{ novedad.titulo }}"
+            >
+              <img
+                src="{{ foto.url }}"
+                alt="Fotografía de novedad: {{ novedad.titulo }}"
+                class="miniatura-evidencia--grande"
+                loading="lazy"
+              >
+            </button>
+            {% endwith %}
+          {% else %}
+            <div class="galeria-novedad__grid">
+              {% for foto in fotos %}
+              <button
+                type="button"
+                class="galeria-foto-btn galeria-foto-btn--cuadro"
+                data-evidencia-url="{{ foto.url }}"
+                data-evidencia-titulo="{{ novedad.titulo }} (Foto {{ forloop.counter }} de {{ fotos|length }})"
+                data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ novedad.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+                aria-label="Ampliar fotografía {{ forloop.counter }} de {{ fotos|length }} de {{ novedad.titulo }}"
+              >
+                <img
+                  src="{{ foto.url }}"
+                  alt="Fotografía {{ forloop.counter }} de novedad: {{ novedad.titulo }}"
+                  class="galeria-novedad__img"
+                  loading="lazy"
+                >
+                <span class="galeria-foto-btn__indice">#{{ forloop.counter }}</span>
+              </button>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        {% if novedad.audio_novedad %}
+        <div class="bloque-audio-novedad">
+          <div class="bloque-audio-novedad__cabecera">
+            <svg class="bloque-audio-novedad__icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+            <span>Nota de voz adjunta</span>
+          </div>
+          <audio
+            class="reproductor-audio-novedad"
+            controls
+            preload="metadata"
+            src="{{ novedad.audio_novedad.url }}"
+          >
+            Tu navegador no soporta la reproducción de audio.
+          </audio>
+        </div>
         {% endif %}
 
         <div class="tarjeta-kpi__cabecera" style="margin-top: auto; padding-top: 0.4rem; border-top: 1px solid var(--borde-sutil);">

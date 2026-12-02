@@ -12,9 +12,11 @@ import {
   guardarPrecarga,
   listarPendientes,
   marcarPendienteRechazado,
+  obtenerAudioEvidencia,
   obtenerOGenerarDispositivoId,
   obtenerPrecarga,
-} from "./base_datos_local.js?v=10";
+} from "./base_datos_local.js?v=11";
+import { blobABase64, normalizarMimeAudio } from "./grabador_audio.js?v=11";
 
 export const URL_VINCULAR_DISPOSITIVO = "/api/v1/movil/dispositivo/vincular/";
 export const URL_PRECARGA = "/api/v1/movil/precarga/";
@@ -329,12 +331,43 @@ export async function sincronizarPendientes(empresaId, opciones = {}) {
   sincronizacionEnCurso = true;
 
   try {
+    const novedadesParaEnvio = await Promise.all(
+      cola.novedades.map(async (item) => {
+        const payloadEnvio = {
+          ...item.payload,
+          fotos: Array.isArray(item.payload?.fotos) ? item.payload.fotos : [],
+          audio_base64: item.payload?.audio_base64 || null,
+          audio_mime: item.payload?.audio_mime || null,
+        };
+
+        if (!payloadEnvio.audio_base64 && (item.tiene_audio || payloadEnvio.audio_mime)) {
+          const registroAudio = await obtenerAudioEvidencia(empresaId, item.uuid_cliente);
+          if (registroAudio?.blob) {
+            payloadEnvio.audio_base64 = await blobABase64(registroAudio.blob);
+            payloadEnvio.audio_mime = normalizarMimeAudio(
+              registroAudio.mime || payloadEnvio.audio_mime
+            );
+          } else {
+            payloadEnvio.audio_base64 = null;
+            payloadEnvio.audio_mime = null;
+          }
+        } else if (payloadEnvio.audio_base64 && payloadEnvio.audio_mime) {
+          payloadEnvio.audio_mime = normalizarMimeAudio(payloadEnvio.audio_mime);
+        }
+
+        return payloadEnvio;
+      })
+    );
+
     const cuerpoPeticion = {
       dispositivo_id: dispositivoId || obtenerOGenerarDispositivoId(),
       enviado_en_dispositivo: new Date().toISOString(),
       rondas: (cola.rondas || []).map((item) => item.payload),
-      marcajes: cola.marcajes.map((item) => item.payload),
-      novedades: cola.novedades.map((item) => item.payload),
+      marcajes: cola.marcajes.map((item) => ({
+        ...item.payload,
+        sin_novedad: Boolean(item.payload?.sin_novedad),
+      })),
+      novedades: novedadesParaEnvio,
     };
 
     const respuesta = await fetch(URL_SINCRONIZAR, {

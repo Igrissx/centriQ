@@ -36,7 +36,7 @@ from aplicaciones.rondas.contratos_api import (
     RespuestaSincronizarMovil,
     ResultadoItemSincronizado,
 )
-from aplicaciones.rondas.models import EjecucionRonda, NovedadRonda, RegistroRonda
+from aplicaciones.rondas.models import EjecucionRonda, FotoNovedad, NovedadRonda, RegistroRonda
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,16 @@ _MAPA_FORMATO_PILLOW = {
     "image/jpeg": ("JPEG", ".jpg"),
     "image/png": ("PNG", ".png"),
     "image/webp": ("WEBP", ".webp"),
+}
+
+_MAPA_AUDIO_EXTENSION = {
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
 }
 
 
@@ -120,6 +130,54 @@ def decodificar_y_sanitizar_evidencia(
         raise ValidationError("El archivo enviado no es una imagen válida.") from exc
 
     return ContentFile(salida.getvalue(), name=f"{uuid.uuid4().hex}{extension}")
+
+
+def _validar_magic_bytes_audio(crudo: bytes, mime_normalizado: str) -> bool:
+    """Verifica la firma binaria (magic bytes) del archivo de audio contra su MIME declarado."""
+    if len(crudo) < 12:
+        return False
+    if mime_normalizado == "audio/webm":
+        return crudo[:4] == b"\x1a\x45\xdf\xa3"
+    if mime_normalizado == "audio/ogg":
+        return crudo[:4] == b"OggS"
+    if mime_normalizado in {"audio/mp4", "audio/x-m4a", "audio/m4a"}:
+        return crudo[4:8] == b"ftyp"
+    if mime_normalizado in {"audio/mpeg", "audio/mp3"}:
+        return crudo[:3] == b"ID3" or (crudo[0] == 0xFF and (crudo[1] & 0xE0) == 0xE0)
+    return False
+
+
+def decodificar_y_validar_audio(
+    audio_base64: str,
+    audio_mime: str,
+) -> ContentFile:
+    """Decodifica Base64, valida tamaño máximo y verifica magic bytes de audio móvil."""
+    mime_normalizado = (audio_mime or "").split(";", 1)[0].strip().lower()
+    extension = _MAPA_AUDIO_EXTENSION.get(mime_normalizado)
+    if not extension:
+        raise ValidationError("Formato MIME de audio no permitido.")
+
+    datos_limpios = audio_base64.strip()
+    if "," in datos_limpios and datos_limpios.lower().startswith("data:"):
+        datos_limpios = datos_limpios.split(",", 1)[1]
+
+    try:
+        crudo = base64.b64decode(datos_limpios, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValidationError("El archivo de audio en Base64 está malformado.") from exc
+
+    max_bytes_audio = getattr(settings, "CENTRIQ_MAX_BYTES_AUDIO", 3 * 1024 * 1024)
+    if len(crudo) < 12:
+        raise ValidationError("El archivo de audio es demasiado pequeño o está corrupto.")
+    if len(crudo) > max_bytes_audio:
+        raise ValidationError("La nota de audio excede el tamaño máximo permitido.")
+
+    if not _validar_magic_bytes_audio(crudo, mime_normalizado):
+        raise ValidationError(
+            "El contenido binario del audio no coincide con el tipo MIME declarado."
+        )
+
+    return ContentFile(crudo, name=f"{uuid.uuid4().hex}{extension}")
 
 
 def _auditar_anomalia_temporal(
@@ -1003,6 +1061,7 @@ def sincronizar_lote_movil(
                     precision_gps_metros=item.get("precision_gps_metros"),
                     segundos_desde_anterior=segundos_tramo,
                     capturado_sin_conexion=item.get("capturado_sin_conexion", True),
+                    sin_novedad=bool(item.get("sin_novedad", False)),
                     estado_validacion=estado_validacion,
                     observacion=item.get("observacion", ""),
                     evidencia_fotografica=archivo_foto,
@@ -1194,6 +1253,55 @@ def sincronizar_lote_movil(
                 )
                 continue
 
+        fotos_sanitizadas: list[tuple[uuid.UUID, int, ContentFile]] = []
+        error_multimedia: str | None = None
+        for idx_foto, foto_item in enumerate(nov.get("fotos") or [], start=1):
+            try:
+                archivo_galeria = decodificar_y_sanitizar_evidencia(
+                    foto_item["evidencia_base64"], foto_item["evidencia_mime"]
+                )
+            except ValidationError as exc:
+                error_multimedia = exc.messages[0]
+                break
+            fotos_sanitizadas.append(
+                (
+                    foto_item["uuid_cliente"],
+                    int(foto_item.get("orden") or idx_foto),
+                    archivo_galeria,
+                )
+            )
+        if error_multimedia is not None:
+            resumen["novedades_rechazadas"] += 1
+            resultados_novedades.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": error_multimedia,
+                }
+            )
+            continue
+
+        archivo_audio_nov: ContentFile | None = None
+        if nov.get("audio_base64"):
+            try:
+                archivo_audio_nov = decodificar_y_validar_audio(
+                    nov["audio_base64"], nov["audio_mime"]
+                )
+            except ValidationError as exc:
+                resumen["novedades_rechazadas"] += 1
+                resultados_novedades.append(
+                    {
+                        "uuid_cliente": str(uuid_cli),
+                        "estado": "RECHAZADO",
+                        "id_servidor": None,
+                        "estado_validacion": None,
+                        "motivo_rechazo": exc.messages[0],
+                    }
+                )
+                continue
+
         _auditar_anomalia_temporal(
             usuario=guardia_nov,
             entidad="NovedadRonda",
@@ -1273,9 +1381,21 @@ def sincronizar_lote_movil(
                     latitud=nov.get("latitud"),
                     longitud=nov.get("longitud"),
                     evidencia_fotografica=archivo_foto_nov,
+                    audio_novedad=archivo_audio_nov,
                     registrado_en_dispositivo=nov["registrado_en_dispositivo"],
                     sincronizado_en_servidor=ahora_servidor,
                 )
+                for foto_uuid, foto_orden, foto_archivo in fotos_sanitizadas:
+                    FotoNovedad.objects.create(
+                        empresa=empresa,
+                        novedad=novedad,
+                        uuid_cliente=foto_uuid,
+                        archivo=foto_archivo,
+                        orden=foto_orden,
+                    )
+                if registro_asociado is not None and registro_asociado.sin_novedad:
+                    registro_asociado.sin_novedad = False
+                    registro_asociado.save(update_fields=["sin_novedad", "actualizado_en"])
                 novedad_id_str = str(novedad.id)
                 empresa_id_str = str(empresa.id)
                 transaction.on_commit(
@@ -1683,6 +1803,12 @@ def obtener_detalle_ronda(
         raise Http404("La ronda solicitada no existe.")
 
     empresa_ronda = ronda.empresa
+    fotos_prefetch = Prefetch(
+        "fotos",
+        queryset=FotoNovedad.objects.por_empresa(empresa_ronda).order_by(
+            "orden", "creado_en", "id"
+        ),
+    )
     marcajes = list(
         RegistroRonda.objects.por_empresa(empresa_ronda)
         .filter(ejecucion_ronda=ronda)
@@ -1690,9 +1816,9 @@ def obtener_detalle_ronda(
         .prefetch_related(
             Prefetch(
                 "novedades",
-                queryset=NovedadRonda.objects.por_empresa(empresa_ronda).order_by(
-                    "registrado_en_dispositivo", "creado_en", "id"
-                ),
+                queryset=NovedadRonda.objects.por_empresa(empresa_ronda)
+                .prefetch_related(fotos_prefetch)
+                .order_by("registrado_en_dispositivo", "creado_en", "id"),
             )
         )
         .order_by("registrado_en_dispositivo", "creado_en", "id")
@@ -1701,6 +1827,7 @@ def obtener_detalle_ronda(
         NovedadRonda.objects.por_empresa(empresa_ronda)
         .filter(Q(ejecucion_ronda=ronda) | Q(registro_ronda__ejecucion_ronda=ronda))
         .select_related("registro_ronda", "registro_ronda__punto_control")
+        .prefetch_related(fotos_prefetch)
         .distinct()
         .order_by("registrado_en_dispositivo", "creado_en", "id")
     )
@@ -1717,18 +1844,22 @@ def obtener_detalle_ronda(
     marcaje_ids: set[uuid.UUID] = set()
     for orden, marcaje in enumerate(marcajes, start=1):
         marcaje_ids.add(marcaje.id)
-        novedades_marcaje = [
-            {
-                "id": str(nov.id),
-                "titulo": nov.titulo,
-                "descripcion": nov.descripcion,
-                "severidad": nov.severidad,
-                "severidad_etiqueta": nov.get_severidad_display(),
-                "foto_url": nov.evidencia_fotografica.url if nov.evidencia_fotografica else None,
-                "hora_legible": timezone.localtime(nov.registrado_en_dispositivo).strftime("%H:%M:%S"),
-            }
-            for nov in marcaje.novedades.all()
-        ]
+        novedades_marcaje = []
+        for nov in marcaje.novedades.all():
+            fotos_urls = [item_foto["url"] for item_foto in nov.galeria_fotos]
+            novedades_marcaje.append(
+                {
+                    "id": str(nov.id),
+                    "titulo": nov.titulo,
+                    "descripcion": nov.descripcion,
+                    "severidad": nov.severidad,
+                    "severidad_etiqueta": nov.get_severidad_display(),
+                    "foto_url": fotos_urls[0] if fotos_urls else None,
+                    "fotos_urls": fotos_urls,
+                    "audio_url": nov.audio_novedad.url if nov.audio_novedad else None,
+                    "hora_legible": timezone.localtime(nov.registrado_en_dispositivo).strftime("%H:%M:%S"),
+                }
+            )
         tiene_gps = marcaje.latitud is not None and marcaje.longitud is not None
         marcajes_mapa.append(
             {
@@ -1754,6 +1885,7 @@ def obtener_detalle_ronda(
                 "estado_validacion": marcaje.estado_validacion,
                 "estado_validacion_etiqueta": marcaje.get_estado_validacion_display(),
                 "capturado_sin_conexion": bool(marcaje.capturado_sin_conexion),
+                "sin_novedad": bool(marcaje.sin_novedad and not novedades_marcaje),
                 "observacion": marcaje.observacion,
                 "foto_url": marcaje.evidencia_fotografica.url if marcaje.evidencia_fotografica else None,
                 "tiene_novedad": bool(novedades_marcaje),
@@ -1761,21 +1893,25 @@ def obtener_detalle_ronda(
             }
         )
 
-    novedades_sin_marcaje = [
-        {
-            "id": str(nov.id),
-            "titulo": nov.titulo,
-            "descripcion": nov.descripcion,
-            "severidad": nov.severidad,
-            "severidad_etiqueta": nov.get_severidad_display(),
-            "latitud": float(nov.latitud) if nov.latitud is not None else None,
-            "longitud": float(nov.longitud) if nov.longitud is not None else None,
-            "foto_url": nov.evidencia_fotografica.url if nov.evidencia_fotografica else None,
-            "hora_legible": timezone.localtime(nov.registrado_en_dispositivo).strftime("%H:%M:%S"),
-        }
-        for nov in novedades
-        if nov.registro_ronda_id is None or nov.registro_ronda_id not in marcaje_ids
-    ]
+    novedades_sin_marcaje = []
+    for nov in novedades:
+        if nov.registro_ronda_id is None or nov.registro_ronda_id not in marcaje_ids:
+            fotos_urls = [item_foto["url"] for item_foto in nov.galeria_fotos]
+            novedades_sin_marcaje.append(
+                {
+                    "id": str(nov.id),
+                    "titulo": nov.titulo,
+                    "descripcion": nov.descripcion,
+                    "severidad": nov.severidad,
+                    "severidad_etiqueta": nov.get_severidad_display(),
+                    "latitud": float(nov.latitud) if nov.latitud is not None else None,
+                    "longitud": float(nov.longitud) if nov.longitud is not None else None,
+                    "foto_url": fotos_urls[0] if fotos_urls else None,
+                    "fotos_urls": fotos_urls,
+                    "audio_url": nov.audio_novedad.url if nov.audio_novedad else None,
+                    "hora_legible": timezone.localtime(nov.registrado_en_dispositivo).strftime("%H:%M:%S"),
+                }
+            )
 
     tiene_coordenadas_mapa = any(m["tiene_gps"] for m in marcajes_mapa) or any(
         n["latitud"] is not None and n["longitud"] is not None for n in novedades_sin_marcaje

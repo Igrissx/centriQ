@@ -9,7 +9,7 @@
  */
 
 const PREFIJO_BD = "centriq_guardia_";
-const VERSION_BD = 1;
+const VERSION_BD = 2;
 
 const NOMBRE_BD_DISPOSITIVO = "centriq_dispositivo_config";
 const VERSION_BD_DISPOSITIVO = 1;
@@ -19,6 +19,9 @@ const CLAVE_SESION_DISPOSITIVO = "sesion_dispositivo";
 const ALMACEN_PRECARGA = "precarga";
 const ALMACEN_COLA = "cola_pendientes";
 const ALMACEN_HISTORIAL = "historial_rondas";
+const ALMACEN_AUDIOS = "audios_evidencia";
+
+const MAX_FOTOS_POR_NOVEDAD = 5;
 
 const CLAVE_DISPOSITIVO_ID = "centriq_dispositivo_id";
 const CLAVE_EMPRESA_ACTIVA = "centriq_empresa_activa_id";
@@ -151,6 +154,13 @@ export function abrirBaseDatosEmpresa(empresaId) {
         almacenHistorial.createIndex("por_turno", "turno_id", { unique: false });
         almacenHistorial.createIndex("por_fecha", "registrado_en_dispositivo", {
           unique: false,
+        });
+      }
+
+      // Store 4 (v2): Blobs de notas de audio pendientes de sincronización o en borrador
+      if (!bd.objectStoreNames.contains(ALMACEN_AUDIOS)) {
+        bd.createObjectStore(ALMACEN_AUDIOS, {
+          keyPath: "uuid_cliente",
         });
       }
     };
@@ -638,6 +648,7 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
         ? Math.max(0, Number(entradaMarcaje.segundos_desde_anterior))
         : null,
     capturado_sin_conexion: Boolean(entradaMarcaje.capturado_sin_conexion),
+    sin_novedad: Boolean(entradaMarcaje.sin_novedad),
     observacion: String(entradaMarcaje.observacion || "").slice(0, 300),
     evidencia_base64: entradaMarcaje.evidencia_base64 || null,
     evidencia_mime: entradaMarcaje.evidencia_base64
@@ -654,6 +665,7 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
     intentos: 0,
     registrado_en_dispositivo: registradoEn,
     etiqueta: metadatosUi.punto_nombre || `Punto ${payload.punto_control_id}`,
+    fotos_borrador: Array.isArray(metadatosUi.fotos_borrador) ? metadatosUi.fotos_borrador : [],
     payload,
   };
 
@@ -665,6 +677,7 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
     punto_control_id: payload.punto_control_id,
     etiqueta: itemCola.etiqueta,
     observacion: payload.observacion,
+    sin_novedad: payload.sin_novedad,
     tiene_foto: Boolean(payload.evidencia_base64),
     capturado_sin_conexion: payload.capturado_sin_conexion,
     estado_sincronizacion: estadoEnvio === "BORRADOR" ? "EN_EDICION" : "PENDIENTE",
@@ -732,14 +745,23 @@ export async function actualizarMarcajeLocal(
         if (cambios.observacion !== undefined) {
           item.payload.observacion = String(cambios.observacion || "").slice(0, 300);
         }
+        if (cambios.sin_novedad !== undefined) {
+          item.payload.sin_novedad = Boolean(cambios.sin_novedad);
+        }
         if (cambios.evidencia_base64 !== undefined) {
           item.payload.evidencia_base64 = cambios.evidencia_base64 || null;
           item.payload.evidencia_mime = cambios.evidencia_base64
             ? cambios.evidencia_mime || "image/jpeg"
             : null;
         }
+        if (cambios.fotos_borrador !== undefined) {
+          item.fotos_borrador = Array.isArray(cambios.fotos_borrador)
+            ? cambios.fotos_borrador
+            : [];
+        }
         if (confirmarParaEnvio && item.estado_envio === "BORRADOR") {
           item.estado_envio = "PENDIENTE";
+          item.fotos_borrador = [];
         }
         itemActualizado = item;
         almacenCola.put(item);
@@ -753,6 +775,9 @@ export async function actualizarMarcajeLocal(
         }
         if (cambios.observacion !== undefined) {
           hist.observacion = String(cambios.observacion || "").slice(0, 300);
+        }
+        if (cambios.sin_novedad !== undefined) {
+          hist.sin_novedad = Boolean(cambios.sin_novedad);
         }
         if (cambios.evidencia_base64 !== undefined) {
           hist.tiene_foto = Boolean(cambios.evidencia_base64);
@@ -769,7 +794,105 @@ export async function actualizarMarcajeLocal(
 }
 
 /**
+ * Guarda un `Blob` de audio en el almacén `audios_evidencia` (IndexedDB v2)
+ * asociado a un `uuid_cliente` (novedad pendiente o marcaje en borrador).
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ * @param {{blob: Blob, mime: string, duracion_segundos?: number, tamano_kb?: number}} datosAudio
+ * @returns {Promise<object>}
+ */
+export async function guardarAudioEvidencia(empresaId, uuidCliente, datosAudio) {
+  if (!uuidCliente || !(datosAudio?.blob instanceof Blob)) {
+    throw new Error("Se requiere uuid_cliente y un Blob de audio válido.");
+  }
+  const registro = {
+    uuid_cliente: String(uuidCliente),
+    blob: datosAudio.blob,
+    mime: String(datosAudio.mime || datosAudio.blob.type || "audio/webm"),
+    duracion_segundos: Math.max(0, Number(datosAudio.duracion_segundos || 0)),
+    tamano_kb: Math.max(1, Number(datosAudio.tamano_kb || Math.round(datosAudio.blob.size / 1024))),
+    creado_en: new Date().toISOString(),
+  };
+  await ejecutarTransaccion(empresaId, ALMACEN_AUDIOS, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_AUDIOS).put(registro);
+  });
+  return registro;
+}
+
+/**
+ * Recupera un `Blob` de audio almacenado en `audios_evidencia` por `uuid_cliente`.
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ * @returns {Promise<{uuid_cliente: string, blob: Blob, mime: string, duracion_segundos: number, tamano_kb: number} | null>}
+ */
+export async function obtenerAudioEvidencia(empresaId, uuidCliente) {
+  if (!uuidCliente) {
+    return null;
+  }
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  if (!bd.objectStoreNames.contains(ALMACEN_AUDIOS)) {
+    return null;
+  }
+  const tx = bd.transaction(ALMACEN_AUDIOS, "readonly");
+  const registro = await aPromesa(tx.objectStore(ALMACEN_AUDIOS).get(String(uuidCliente)));
+  return registro && registro.blob instanceof Blob ? registro : null;
+}
+
+/**
+ * Elimina un `Blob` de audio del almacén `audios_evidencia`.
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ */
+export async function eliminarAudioEvidencia(empresaId, uuidCliente) {
+  if (!uuidCliente) {
+    return;
+  }
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  if (!bd.objectStoreNames.contains(ALMACEN_AUDIOS)) {
+    return;
+  }
+  await ejecutarTransaccion(empresaId, ALMACEN_AUDIOS, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_AUDIOS).delete(String(uuidCliente));
+  });
+}
+
+/**
+ * Normaliza la lista de fotografías de una novedad (máx. 5, `uuid_cliente` único y `orden >= 1`).
+ * @param {Array<object> | null | undefined} fotosEntrada
+ * @returns {Array<{uuid_cliente: string, orden: number, evidencia_base64: string, evidencia_mime: string}>}
+ */
+function normalizarFotosNovedad(fotosEntrada) {
+  if (!Array.isArray(fotosEntrada) || fotosEntrada.length === 0) {
+    return [];
+  }
+  const vistos = new Set();
+  const resultado = [];
+  for (const foto of fotosEntrada) {
+    if (!foto || !foto.evidencia_base64) {
+      continue;
+    }
+    const uuid = String(foto.uuid_cliente || generarUuidV4());
+    if (vistos.has(uuid)) {
+      continue;
+    }
+    vistos.add(uuid);
+    resultado.push({
+      uuid_cliente: uuid,
+      orden: resultado.length + 1,
+      evidencia_base64: String(foto.evidencia_base64),
+      evidencia_mime: String(foto.evidencia_mime || "image/jpeg"),
+    });
+    if (resultado.length >= MAX_FOTOS_POR_NOVEDAD) {
+      break;
+    }
+  }
+  return resultado;
+}
+
+/**
  * Encola una novedad/incidencia de ronda en `cola_pendientes` y en el historial local.
+ * Soporta múltiples fotografías (`fotos[]` con `uuid_cliente` y `orden`) y nota de audio
+ * almacenada como `Blob` en `audios_evidencia` para sincronización offline.
  * @param {string} empresaId
  * @param {object} entradaNovedad - Campos de EntradaNovedadRonda
  * @returns {Promise<object>}
@@ -791,6 +914,13 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
       ? String(entradaNovedad.guardia_id)
       : null;
 
+  const fotosNormalizadas = normalizarFotosNovedad(entradaNovedad.fotos);
+  const tieneFotosLista = fotosNormalizadas.length > 0;
+  const tieneAudioBlob = entradaNovedad.audio_blob instanceof Blob;
+  const audioMime = tieneAudioBlob
+    ? String(entradaNovedad.audio_mime || entradaNovedad.audio_blob.type || "audio/webm")
+    : null;
+
   const payload = {
     uuid_cliente: uuidCliente,
     ejecucion_ronda_uuid_cliente: entradaNovedad.ejecucion_ronda_uuid_cliente || null,
@@ -804,12 +934,21 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
     descripcion: String(entradaNovedad.descripcion || "").trim(),
     latitud: entradaNovedad.latitud ?? null,
     longitud: entradaNovedad.longitud ?? null,
-    evidencia_base64: entradaNovedad.evidencia_base64 || null,
-    evidencia_mime: entradaNovedad.evidencia_base64
-      ? entradaNovedad.evidencia_mime || "image/jpeg"
-      : null,
+    evidencia_base64: tieneFotosLista ? null : entradaNovedad.evidencia_base64 || null,
+    evidencia_mime:
+      tieneFotosLista || !entradaNovedad.evidencia_base64
+        ? null
+        : entradaNovedad.evidencia_mime || "image/jpeg",
+    fotos: fotosNormalizadas,
+    audio_mime: audioMime,
     registrado_en_dispositivo: registradoEn,
   };
+
+  const cantidadFotos = tieneFotosLista
+    ? fotosNormalizadas.length
+    : payload.evidencia_base64
+      ? 1
+      : 0;
 
   const itemCola = {
     uuid_cliente: uuidCliente,
@@ -820,6 +959,8 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
     registrado_en_dispositivo: registradoEn,
     etiqueta: payload.titulo,
     severidad: payload.severidad,
+    cantidad_fotos: cantidadFotos,
+    tiene_audio: tieneAudioBlob,
     payload,
   };
 
@@ -832,22 +973,33 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
     etiqueta: payload.titulo,
     severidad: payload.severidad,
     observacion: payload.descripcion,
-    tiene_foto: Boolean(payload.evidencia_base64),
+    tiene_foto: cantidadFotos > 0,
+    cantidad_fotos: cantidadFotos,
+    tiene_audio: tieneAudioBlob,
     capturado_sin_conexion: !navigator.onLine,
     estado_sincronizacion: "PENDIENTE",
     motivo_rechazo: null,
     registrado_en_dispositivo: registradoEn,
   };
 
-  await ejecutarTransaccion(
-    empresaId,
-    [ALMACEN_COLA, ALMACEN_HISTORIAL],
-    "readwrite",
-    (tx) => {
-      tx.objectStore(ALMACEN_COLA).put(itemCola);
-      tx.objectStore(ALMACEN_HISTORIAL).put(itemHistorial);
+  const almacenesTx = tieneAudioBlob
+    ? [ALMACEN_COLA, ALMACEN_HISTORIAL, ALMACEN_AUDIOS]
+    : [ALMACEN_COLA, ALMACEN_HISTORIAL];
+
+  await ejecutarTransaccion(empresaId, almacenesTx, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_COLA).put(itemCola);
+    tx.objectStore(ALMACEN_HISTORIAL).put(itemHistorial);
+    if (tieneAudioBlob) {
+      tx.objectStore(ALMACEN_AUDIOS).put({
+        uuid_cliente: uuidCliente,
+        blob: entradaNovedad.audio_blob,
+        mime: audioMime,
+        duracion_segundos: Math.max(0, Number(entradaNovedad.audio_duracion_segundos || 0)),
+        tamano_kb: Math.max(1, Math.round(entradaNovedad.audio_blob.size / 1024)),
+        creado_en: registradoEn,
+      });
     }
-  );
+  });
 
   return itemCola;
 }
@@ -944,14 +1096,16 @@ export async function eliminarPendientesConfirmados(empresaId, uuidsConfirmados)
 
   await ejecutarTransaccion(
     empresaId,
-    [ALMACEN_COLA, ALMACEN_HISTORIAL],
+    [ALMACEN_COLA, ALMACEN_HISTORIAL, ALMACEN_AUDIOS],
     "readwrite",
     (tx) => {
       const almacenCola = tx.objectStore(ALMACEN_COLA);
       const almacenHistorial = tx.objectStore(ALMACEN_HISTORIAL);
+      const almacenAudios = tx.objectStore(ALMACEN_AUDIOS);
 
       for (const uuid of uuidsConfirmados) {
         almacenCola.delete(uuid);
+        almacenAudios.delete(uuid);
         const reqHist = almacenHistorial.get(uuid);
         reqHist.onsuccess = () => {
           const hist = reqHist.result;
@@ -1012,8 +1166,9 @@ export async function marcarPendienteRechazado(empresaId, uuidCliente, motivoRec
  * @param {string} uuidCliente
  */
 export async function descartarRechazado(empresaId, uuidCliente) {
-  await ejecutarTransaccion(empresaId, ALMACEN_COLA, "readwrite", (tx) => {
+  await ejecutarTransaccion(empresaId, [ALMACEN_COLA, ALMACEN_AUDIOS], "readwrite", (tx) => {
     tx.objectStore(ALMACEN_COLA).delete(uuidCliente);
+    tx.objectStore(ALMACEN_AUDIOS).delete(uuidCliente);
   });
 }
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from aplicaciones.rondas.models import EjecucionRonda, NovedadRonda, RegistroRonda
+from aplicaciones.rondas.models import EjecucionRonda, FotoNovedad, NovedadRonda, RegistroRonda
 
 
 @admin.register(EjecucionRonda)
@@ -41,8 +41,24 @@ class RegistroRondaAdmin(admin.ModelAdmin):
     readonly_fields = ("sincronizado_en_servidor",)
 
 
+class FotoNovedadInline(admin.TabularInline):
+    model = FotoNovedad
+    extra = 0
+    fields = ("orden", "uuid_cliente", "archivo", "empresa", "creado_en")
+    readonly_fields = ("creado_en",)
+
+
 @admin.register(NovedadRonda)
 class NovedadRondaAdmin(admin.ModelAdmin):
     list_display = ("titulo", "severidad", "estado", "instalacion", "empresa", "registrado_en_dispositivo")
     list_filter = ("severidad", "estado", "empresa", "instalacion")
     search_fields = ("titulo", "descripcion", "uuid_cliente")
+    inlines = (FotoNovedadInline,)
+
+
+@admin.register(FotoNovedad)
+class FotoNovedadAdmin(admin.ModelAdmin):
+    list_display = ("novedad", "empresa", "orden", "uuid_cliente", "creado_en")
+    list_filter = ("empresa",)
+    search_fields = ("uuid_cliente", "novedad__titulo")
+    readonly_fields = ("creado_en",)

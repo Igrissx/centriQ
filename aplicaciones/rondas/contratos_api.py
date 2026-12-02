@@ -175,10 +175,18 @@ class EntradaMarcajeRonda(TypedDict):
     precision_gps_metros: NotRequired[float | None]
     segundos_desde_anterior: NotRequired[int | None]
     capturado_sin_conexion: NotRequired[bool]
+    sin_novedad: NotRequired[bool]
     observacion: NotRequired[str]
     evidencia_base64: NotRequired[str | None]
     evidencia_mime: NotRequired[str | None]
     registrado_en_dispositivo: str
+
+
+class EntradaFotoNovedad(TypedDict):
+    uuid_cliente: str
+    orden: NotRequired[int]
+    evidencia_base64: str
+    evidencia_mime: str
 
 
 class EntradaNovedadRonda(TypedDict):
@@ -196,6 +204,9 @@ class EntradaNovedadRonda(TypedDict):
     longitud: NotRequired[float | None]
     evidencia_base64: NotRequired[str | None]
     evidencia_mime: NotRequired[str | None]
+    fotos: NotRequired[list[EntradaFotoNovedad]]
+    audio_base64: NotRequired[str | None]
+    audio_mime: NotRequired[str | None]
     registrado_en_dispositivo: str
 
 

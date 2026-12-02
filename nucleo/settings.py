@@ -224,6 +224,16 @@ CENTRIQ_MAX_ITEMS_LOTE_SINCRONIZACION: int = int(
 CENTRIQ_MAX_BYTES_EVIDENCIA: int = int(
     os.getenv("CENTRIQ_MAX_BYTES_EVIDENCIA", str(2 * 1024 * 1024))
 )
+CENTRIQ_MAX_BYTES_AUDIO: int = int(
+    os.getenv("CENTRIQ_MAX_BYTES_AUDIO", str(3 * 1024 * 1024))
+)
+CENTRIQ_MAX_FOTOS_POR_NOVEDAD: int = int(
+    os.getenv("CENTRIQ_MAX_FOTOS_POR_NOVEDAD", "5")
+)
+# Límite de carga en memoria suficiente para lotes JSON+Base64 con múltiples fotos y audio
+DATA_UPLOAD_MAX_MEMORY_SIZE: int = int(
+    os.getenv("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(15 * 1024 * 1024))
+)
 CENTRIQ_DESFASE_FUTURO_MAX_MINUTOS: int = int(
     os.getenv("CENTRIQ_DESFASE_FUTURO_MAX_MINUTOS", "5")
 )

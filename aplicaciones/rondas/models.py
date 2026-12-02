@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -19,6 +20,18 @@ def ruta_evidencia_empresa(instancia: ModeloBaseEmpresa, nombre_archivo: str) ->
     ahora = timezone.now()
     return (
         f"evidencias/{instancia.empresa_id}/"
+        f"{ahora:%Y/%m}/{uuid.uuid4().hex}{extension}"
+    )
+
+
+def ruta_audio_novedad_empresa(instancia: ModeloBaseEmpresa, nombre_archivo: str) -> str:
+    """Genera una ruta segura y aislada por empresa para notas de audio de novedades."""
+    extension = Path(nombre_archivo).suffix.lower()
+    if extension not in {".webm", ".ogg", ".m4a", ".mp3"}:
+        extension = ".webm"
+    ahora = timezone.now()
+    return (
+        f"evidencias/{instancia.empresa_id}/audios/"
         f"{ahora:%Y/%m}/{uuid.uuid4().hex}{extension}"
     )
 
@@ -278,6 +291,11 @@ class RegistroRonda(ModeloBaseEmpresa):
         default=False,
         verbose_name="Capturado sin conexión",
     )
+    sin_novedad = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="Sin novedad (S/N)",
+    )
     estado_validacion = models.CharField(
         max_length=20,
         choices=EstadoValidacion.choices,
@@ -487,6 +505,12 @@ class NovedadRonda(ModeloBaseEmpresa):
         blank=True,
         verbose_name="Evidencia fotográfica",
     )
+    audio_novedad = models.FileField(
+        upload_to=ruta_audio_novedad_empresa,
+        null=True,
+        blank=True,
+        verbose_name="Nota de audio",
+    )
     registrado_en_dispositivo = models.DateTimeField(
         verbose_name="Registrado en dispositivo",
     )
@@ -553,8 +577,88 @@ class NovedadRonda(ModeloBaseEmpresa):
                     {"registro_ronda": "El registro de ronda asociado debe pertenecer a la misma instalación."}
                 )
 
+    @property
+    def galeria_fotos(self) -> list[dict[str, Any]]:
+        """Devuelve la galería ordenada de fotos de la novedad (incluyendo foto legacy si existe)."""
+        items: list[dict[str, Any]] = []
+        urls_vistas: set[str] = set()
+        for foto in self.fotos.all():
+            if foto.archivo:
+                url = foto.archivo.url
+                urls_vistas.add(url)
+                items.append(
+                    {
+                        "url": url,
+                        "orden": foto.orden,
+                        "es_legacy": False,
+                    }
+                )
+        if self.evidencia_fotografica:
+            url_legacy = self.evidencia_fotografica.url
+            if url_legacy not in urls_vistas:
+                items.insert(
+                    0,
+                    {
+                        "url": url_legacy,
+                        "orden": 0,
+                        "es_legacy": True,
+                    },
+                )
+        return items
+
     def __str__(self) -> str:
         return f"[{self.get_severidad_display()}] {self.titulo}"
+
+
+class FotoNovedad(ModeloBaseEmpresa):
+    """Fotografía individual de evidencia asociada a una novedad de ronda."""
+
+    novedad = models.ForeignKey(
+        NovedadRonda,
+        on_delete=models.CASCADE,
+        related_name="fotos",
+        verbose_name="Novedad",
+    )
+    uuid_cliente = models.UUIDField(
+        verbose_name="UUID de foto generado en dispositivo",
+        help_text="Identificador UUIDv4 generado por la PWA para garantizar idempotencia.",
+    )
+    archivo = models.ImageField(
+        upload_to=ruta_evidencia_empresa,
+        verbose_name="Fotografía de evidencia",
+    )
+    orden = models.PositiveSmallIntegerField(
+        default=1,
+        verbose_name="Orden de captura",
+    )
+
+    class Meta:
+        db_table = "rondas_foto_novedad"
+        verbose_name = "Foto de Novedad"
+        verbose_name_plural = "Fotos de Novedades"
+        ordering = ["orden", "creado_en", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["empresa", "novedad", "uuid_cliente"],
+                name="uq_foto_nov_emp_nov_uuid",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["empresa", "novedad", "orden"],
+                name="idx_fnov_emp_nov_ord",
+            ),
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        if self.novedad_id and self.empresa_id and self.novedad.empresa_id != self.empresa_id:
+            raise ValidationError(
+                {"novedad": "La novedad debe pertenecer a la misma empresa de la fotografía."}
+            )
+
+    def __str__(self) -> str:
+        return f"Foto #{self.orden} — {self.novedad_id}"
 
 
 # Alias de dominio (compatibilidad con contrato de arquitectura sin duplicar tablas)

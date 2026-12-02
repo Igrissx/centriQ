@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
   <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
-  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=10">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=11">
 </head>
 <body
   data-empresa-id="{% if request.user.is_authenticated %}{{ request.user.empresa_id|default:'' }}{% endif %}"
@@ -111,7 +111,7 @@
         </button>
       </div>
 
-      <div class="barra-superior__fila">
+      <div class="barra-superior__fila barra-superior__fila--estado">
         <div
           id="indicador-red"
           class="insignia-red insignia-red--en-linea"
@@ -122,14 +122,34 @@
           <span id="indicador-red-texto">En línea</span>
         </div>
 
-        <button
-          type="button"
-          id="btn-sincronizar-manual"
-          class="btn btn--primario btn--chico"
-        >
-          Sincronizar
-        </button>
+        <div class="barra-superior__controles">
+          <div
+            id="cronometro-barra-superior"
+            class="insignia-tiempo"
+            aria-label="Tiempo transcurrido de la ronda en curso"
+            hidden
+          >
+            <span class="insignia-tiempo__etiqueta">Ronda</span>
+            <strong id="cronometro-barra-texto" class="insignia-tiempo__reloj">00:00</strong>
+          </div>
+
+          <button
+            type="button"
+            id="btn-sincronizar-manual"
+            class="btn btn--primario btn--chico"
+          >
+            Sincronizar
+          </button>
+        </div>
       </div>
+
+      <div
+        id="estado-barra-superior"
+        class="barra-superior__mensaje"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></div>
     </header>
 
     <main class="contenedor-pwa">
@@ -315,14 +335,28 @@
             </details>
           </div>
 
-          <!-- Bloque post-escaneo: confirmación del punto + novedad/foto + Siguiente punto / Terminar ronda -->
+          <!-- Bloque post-escaneo: confirmación del punto + botón rápido S/N + novedad/fotos/audio + Siguiente punto / Terminar ronda -->
           <div id="bloque-post-escaneo" hidden>
             <div id="resultado-validacion-qr" class="caja-validacion caja-validacion--exito" role="status"></div>
 
             <p id="estado-gps-marcaje" class="texto-micro" style="margin-bottom: 12px;"></p>
 
             <div id="aviso-ronda-completa" class="caja-validacion caja-validacion--exito" hidden>
-              <strong>¡Ronda completa!</strong> Escaneaste todos los puntos establecidos. Agrega novedad o fotografía de este último punto si corresponde y presiona <strong>Terminar ronda</strong>.
+              <strong>¡Ronda completa!</strong> Escaneaste todos los puntos establecidos. Marca S/N o agrega novedad de este último punto y presiona <strong>Terminar ronda</strong>.
+            </div>
+
+            <!-- Acción rápida principal: S/N (Sin Novedad) -->
+            <div id="bloque-accion-rapida-sn" class="bloque-accion-rapida-sn">
+              <button
+                type="button"
+                id="btn-sin-novedad"
+                class="btn btn--sn btn--ancho"
+              >
+                ✓ S/N — Sin novedad
+              </button>
+              <p class="texto-micro texto-centrado">
+                Guarda sin novedad y avanza de inmediato, o detalla una novedad abajo.
+              </p>
             </div>
 
             <form id="form-confirmar-marcaje">
@@ -337,24 +371,61 @@
                 <textarea
                   id="input-observacion-marcaje"
                   class="campo__textarea"
-                  placeholder="Ej. Puerta sin seguro, luminaria apagada o sin novedades."
+                  placeholder="Ej. Puerta sin seguro, luminaria apagada o detalle de la incidencia."
                   maxlength="300"
                 ></textarea>
               </div>
 
               <div class="campo">
                 <label for="input-foto-marcaje" class="campo__etiqueta">
-                  Fotografía del punto (compresión automática máx. 800px)
+                  Fotografías de evidencia (hasta 5 · máx. 800px JPEG)
                 </label>
                 <input
                   type="file"
                   id="input-foto-marcaje"
                   class="campo__archivo"
                   accept="image/*"
-                  capture="environment"
+                  multiple
                 >
-                <p id="meta-foto-marcaje" class="texto-micro"></p>
-                <img id="preview-foto-marcaje" class="preview-foto" alt="Vista previa de evidencia" hidden>
+                <p id="meta-foto-marcaje" class="texto-micro">0 / 5 fotografías adjuntas</p>
+                <div id="galeria-fotos-marcaje" class="galeria-miniaturas" hidden></div>
+              </div>
+
+              <!-- Grabación de nota de audio en novedad del punto -->
+              <div class="campo bloque-audio-novedad" id="bloque-audio-marcaje">
+                <span class="campo__etiqueta">Nota de audio (opcional · máx. 60 s)</span>
+                <div class="audio-controles">
+                  <button
+                    type="button"
+                    id="btn-grabar-audio-marcaje"
+                    class="btn btn--secundario btn--chico"
+                  >
+                    🎙 Grabar audio
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-detener-audio-marcaje"
+                    class="btn btn--peligro btn--chico"
+                    hidden
+                  >
+                    ■ Detener
+                  </button>
+                  <span id="tiempo-audio-marcaje" class="audio-tiempo" hidden>00:00 / 01:00</span>
+                </div>
+                <div id="preview-audio-marcaje-wrap" class="audio-preview" hidden>
+                  <audio id="player-audio-marcaje" class="audio-reproductor" controls preload="metadata"></audio>
+                  <div class="audio-meta-fila">
+                    <span id="meta-audio-marcaje" class="texto-micro"></span>
+                    <button
+                      type="button"
+                      id="btn-descartar-audio-marcaje"
+                      class="btn-discreto btn-discreto--peligro"
+                    >
+                      Descartar / Volver a grabar
+                    </button>
+                  </div>
+                </div>
+                <p id="estado-audio-marcaje" class="texto-micro" hidden></p>
               </div>
 
               <div class="bloque-novedad-punto">
@@ -459,17 +530,53 @@
 
             <div class="campo">
               <label for="input-foto-novedad" class="campo__etiqueta">
-                Fotografía de respaldo (compresión máx. 800px JPEG)
+                Fotografías de respaldo (hasta 5 · máx. 800px JPEG)
               </label>
               <input
                 type="file"
                 id="input-foto-novedad"
                 class="campo__archivo"
                 accept="image/*"
-                capture="environment"
+                multiple
               >
-              <p id="meta-foto-novedad" class="texto-micro"></p>
-              <img id="preview-foto-novedad" class="preview-foto" alt="Vista previa de novedad" hidden>
+              <p id="meta-foto-novedad" class="texto-micro">0 / 5 fotografías adjuntas</p>
+              <div id="galeria-fotos-novedad" class="galeria-miniaturas" hidden></div>
+            </div>
+
+            <div class="campo bloque-audio-novedad" id="bloque-audio-novedad">
+              <span class="campo__etiqueta">Nota de audio (opcional · máx. 60 s)</span>
+              <div class="audio-controles">
+                <button
+                  type="button"
+                  id="btn-grabar-audio-novedad"
+                  class="btn btn--secundario btn--chico"
+                >
+                  🎙 Grabar audio
+                </button>
+                <button
+                  type="button"
+                  id="btn-detener-audio-novedad"
+                  class="btn btn--peligro btn--chico"
+                  hidden
+                >
+                  ■ Detener
+                </button>
+                <span id="tiempo-audio-novedad" class="audio-tiempo" hidden>00:00 / 01:00</span>
+              </div>
+              <div id="preview-audio-novedad-wrap" class="audio-preview" hidden>
+                <audio id="player-audio-novedad" class="audio-reproductor" controls preload="metadata"></audio>
+                <div class="audio-meta-fila">
+                  <span id="meta-audio-novedad" class="texto-micro"></span>
+                  <button
+                    type="button"
+                    id="btn-descartar-audio-novedad"
+                    class="btn-discreto btn-discreto--peligro"
+                  >
+                    Descartar / Volver a grabar
+                  </button>
+                </div>
+              </div>
+              <p id="estado-audio-novedad" class="texto-micro" hidden></p>
             </div>
 
             <button type="submit" class="btn btn--primario btn--ancho">
@@ -598,12 +705,9 @@
     </div>
   </div>
 
-  <!-- Notificaciones flotantes -->
-  <div id="zona-notificaciones" class="zona-notificaciones" aria-live="polite"></div>
-
   <!-- Librería ligera html5-qrcode (cacheada por sw.js tras primera carga) -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <!-- Orquestador ES6 modular Offline-First -->
-  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=10"></script>
+  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=11"></script>
 </body>
 </html>

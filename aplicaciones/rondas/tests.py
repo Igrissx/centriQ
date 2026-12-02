@@ -19,6 +19,7 @@ from aplicaciones.cuentas.models import AuditoriaAccion, Empresa, Usuario
 from aplicaciones.operaciones.models import Instalacion, PuntoControl, Turno
 from aplicaciones.rondas.models import (
     EjecucionRonda,
+    FotoNovedad,
     MarcajeRonda,
     NovedadRonda,
     RegistroRonda,
@@ -1014,3 +1015,389 @@ class ModoDispositivoApiMovilTests(TestCase):
         # GET /pwa/ sin sesión Django -> 200 (modo dispositivo sin login)
         resp_pwa = self.client.get(reverse("pwa:ronda"))
         self.assertEqual(resp_pwa.status_code, 200)
+
+
+class EvidenciasMultimediaYSinNovedadTests(TestCase):
+    """Valida múltiples fotos, audio móvil, marcaje S/N, idempotencia y aislamiento multi-empresa."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        self._tmp_media = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp_media.cleanup)
+        self._override = self.settings(MEDIA_ROOT=self._tmp_media.name)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        self.cliente = APIClient()
+        hoy = timezone.localdate()
+        ahora = timezone.now()
+
+        self.plan = PlanSuscripcion.objects.create(
+            codigo="PRO-MM",
+            nombre="Plan Multimedia",
+            max_instalaciones=10,
+            max_puntos_control=200,
+            max_guardias=50,
+        )
+        self.empresa_a = Empresa.objects.create(
+            razon_social="Seguridad Alfa SpA",
+            rut_identificador="76.555.111-1",
+            correo_contacto="ops@alfa.cl",
+        )
+        self.empresa_b = Empresa.objects.create(
+            razon_social="Seguridad Beta SpA",
+            rut_identificador="76.555.222-2",
+            correo_contacto="ops@beta.cl",
+        )
+        ContratoEmpresa.objects.create(
+            empresa=self.empresa_a,
+            plan=self.plan,
+            estado=ContratoEmpresa.Estado.ACTIVO,
+            fecha_inicio=hoy - timedelta(days=5),
+            fecha_vencimiento=hoy + timedelta(days=60),
+        )
+        ContratoEmpresa.objects.create(
+            empresa=self.empresa_b,
+            plan=self.plan,
+            estado=ContratoEmpresa.Estado.ACTIVO,
+            fecha_inicio=hoy - timedelta(days=5),
+            fecha_vencimiento=hoy + timedelta(days=60),
+        )
+        self.guardia_a = Usuario.objects.create_user(
+            username="guardia_mm_a",
+            password="PasswordSegura123!",
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.GUARDIA,
+        )
+        self.supervisor_a = Usuario.objects.create_user(
+            username="sup_mm_a",
+            password="PasswordSegura123!",
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.SUPERVISOR,
+        )
+        self.supervisor_b = Usuario.objects.create_user(
+            username="sup_mm_b",
+            password="PasswordSegura123!",
+            empresa=self.empresa_b,
+            rol=Usuario.Rol.SUPERVISOR,
+        )
+        self.inst_a = Instalacion.objects.create(
+            empresa=self.empresa_a,
+            codigo="INST-MM-A",
+            nombre="Planta Alfa",
+        )
+        self.inst_b = Instalacion.objects.create(
+            empresa=self.empresa_b,
+            codigo="INST-MM-B",
+            nombre="Planta Beta",
+        )
+        self.punto_a1 = PuntoControl.objects.create(
+            empresa=self.empresa_a,
+            instalacion=self.inst_a,
+            codigo_interno="P-01",
+            nombre="Acceso Norte",
+            requiere_foto=False,
+        )
+        self.punto_a2 = PuntoControl.objects.create(
+            empresa=self.empresa_a,
+            instalacion=self.inst_a,
+            codigo_interno="P-02",
+            nombre="Bodega Sur",
+            requiere_foto=False,
+        )
+        self.ahora = ahora
+        self.cliente.force_authenticate(user=self.guardia_a)
+
+    @staticmethod
+    def _audio_b64(cabecera: bytes, relleno: int = 32) -> str:
+        return base64.b64encode(cabecera + (b"\x00" * relleno)).decode("ascii")
+
+    def test_sincronizar_multiples_fotos_audio_sin_novedad_e_idempotencia(self) -> None:
+        url = reverse("rondas:movil_sincronizar")
+        ronda_uuid = str(uuid.uuid4())
+        marcaje_sn_uuid = str(uuid.uuid4())
+        marcaje_nov_uuid = str(uuid.uuid4())
+        novedad_uuid = str(uuid.uuid4())
+        foto1_uuid = str(uuid.uuid4())
+        foto2_uuid = str(uuid.uuid4())
+
+        payload = {
+            "dispositivo_id": "pwa-test-mm",
+            "enviado_en_dispositivo": self.ahora.isoformat(),
+            "rondas": [
+                {
+                    "uuid_cliente": ronda_uuid,
+                    "instalacion_id": str(self.inst_a.id),
+                    "estado": "FINALIZADA",
+                    "iniciada_en_dispositivo": (self.ahora - timedelta(minutes=10)).isoformat(),
+                    "finalizada_en_dispositivo": self.ahora.isoformat(),
+                    "puntos_esperados": 2,
+                    "puntos_marcados": 2,
+                }
+            ],
+            "marcajes": [
+                {
+                    "uuid_cliente": marcaje_sn_uuid,
+                    "ejecucion_ronda_uuid_cliente": ronda_uuid,
+                    "instalacion_id": str(self.inst_a.id),
+                    "punto_control_id": str(self.punto_a1.id),
+                    "qr_escaneado": self.punto_a1.codigo_qr_firmado,
+                    "sin_novedad": True,
+                    "registrado_en_dispositivo": (self.ahora - timedelta(minutes=8)).isoformat(),
+                },
+                {
+                    "uuid_cliente": marcaje_nov_uuid,
+                    "ejecucion_ronda_uuid_cliente": ronda_uuid,
+                    "instalacion_id": str(self.inst_a.id),
+                    "punto_control_id": str(self.punto_a2.id),
+                    "qr_escaneado": self.punto_a2.codigo_qr_firmado,
+                    "sin_novedad": True,  # Debe forzarse a False al asociarse la novedad
+                    "registrado_en_dispositivo": (self.ahora - timedelta(minutes=4)).isoformat(),
+                },
+            ],
+            "novedades": [
+                {
+                    "uuid_cliente": novedad_uuid,
+                    "ejecucion_ronda_uuid_cliente": ronda_uuid,
+                    "registro_ronda_uuid_cliente": marcaje_nov_uuid,
+                    "instalacion_id": str(self.inst_a.id),
+                    "severidad": "ALTA",
+                    "titulo": "Luminaria dañada",
+                    "descripcion": "Se detectó foco apagado con evidencia fotográfica y audio.",
+                    "fotos": [
+                        {
+                            "uuid_cliente": foto2_uuid,
+                            "orden": 2,
+                            "evidencia_base64": _crear_imagen_base64("PNG"),
+                            "evidencia_mime": "image/png",
+                        },
+                        {
+                            "uuid_cliente": foto1_uuid,
+                            "orden": 1,
+                            "evidencia_base64": _crear_imagen_base64("JPEG"),
+                            "evidencia_mime": "image/jpeg",
+                        },
+                    ],
+                    "audio_base64": "data:audio/webm;codecs=opus;base64,"
+                    + self._audio_b64(b"\x1a\x45\xdf\xa3"),
+                    "audio_mime": "audio/webm;codecs=opus",
+                    "registrado_en_dispositivo": (self.ahora - timedelta(minutes=3)).isoformat(),
+                }
+            ],
+        }
+
+        resp1 = self.cliente.post(url, payload, format="json")
+        self.assertEqual(resp1.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp1.data["resumen"]["marcajes_creados"], 2)
+        self.assertEqual(resp1.data["resumen"]["novedades_creadas"], 1)
+
+        reg_sn = RegistroRonda.objects.get(empresa=self.empresa_a, uuid_cliente=marcaje_sn_uuid)
+        reg_nov = RegistroRonda.objects.get(empresa=self.empresa_a, uuid_cliente=marcaje_nov_uuid)
+        self.assertTrue(reg_sn.sin_novedad)
+        self.assertFalse(reg_nov.sin_novedad)
+
+        nov = NovedadRonda.objects.get(empresa=self.empresa_a, uuid_cliente=novedad_uuid)
+        self.assertTrue(bool(nov.audio_novedad))
+        self.assertTrue(nov.audio_novedad.name.endswith(".webm"))
+        self.assertIn(f"evidencias/{self.empresa_a.id}/audios/", nov.audio_novedad.name)
+
+        fotos_db = list(FotoNovedad.objects.por_empresa(self.empresa_a).filter(novedad=nov))
+        self.assertEqual(len(fotos_db), 2)
+        self.assertEqual([f.orden for f in fotos_db], [1, 2])
+        self.assertEqual(str(fotos_db[0].uuid_cliente), foto1_uuid)
+        self.assertEqual(str(fotos_db[1].uuid_cliente), foto2_uuid)
+        self.assertEqual(len(nov.galeria_fotos), 2)
+        self.assertEqual([g["orden"] for g in nov.galeria_fotos], [1, 2])
+
+        # Reenvío idempotente: no duplica novedad, fotos ni marcajes
+        resp2 = self.cliente.post(url, payload, format="json")
+        self.assertEqual(resp2.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp2.data["resumen"]["marcajes_duplicados"], 2)
+        self.assertEqual(resp2.data["resumen"]["novedades_duplicadas"], 1)
+        self.assertEqual(NovedadRonda.objects.por_empresa(self.empresa_a).count(), 1)
+        self.assertEqual(FotoNovedad.objects.por_empresa(self.empresa_a).count(), 2)
+
+        # Detalle de ronda: precarga fotos y audio y bloquea IDOR desde Empresa B
+        ronda_obj = EjecucionRonda.objects.get(empresa=self.empresa_a, uuid_cliente=ronda_uuid)
+        url_detalle = reverse("panel:detalle_ronda", args=[ronda_obj.id])
+
+        self.client.force_login(self.supervisor_a)
+        resp_det = self.client.get(url_detalle)
+        self.assertEqual(resp_det.status_code, 200)
+        self.assertContains(resp_det, "S/N — Sin novedad")
+        self.assertContains(resp_det, "reproductor-audio-novedad")
+        self.assertContains(resp_det, nov.audio_novedad.url)
+        self.assertEqual(len(resp_det.context["datos_mapa"]["marcajes"]), 2)
+        self.assertTrue(resp_det.context["datos_mapa"]["marcajes"][0]["sin_novedad"])
+        self.assertFalse(resp_det.context["datos_mapa"]["marcajes"][1]["sin_novedad"])
+        nov_mapa = resp_det.context["datos_mapa"]["marcajes"][1]["novedades"][0]
+        self.assertEqual(len(nov_mapa["fotos_urls"]), 2)
+        self.assertIsNotNone(nov_mapa["audio_url"])
+
+        # Anti-IDOR desde Empresa B -> 404
+        self.client.force_login(self.supervisor_b)
+        resp_idor = self.client.get(url_detalle)
+        self.assertEqual(resp_idor.status_code, 404)
+
+    def test_validacion_mime_magic_bytes_tamano_y_atomicidad(self) -> None:
+        url = reverse("rondas:movil_sincronizar")
+
+        # 1. Audio con magic bytes falsos (MIME webm pero contenido texto plano) -> RECHAZADO
+        payload_audio_falso = {
+            "dispositivo_id": "pwa-test-mm",
+            "enviado_en_dispositivo": self.ahora.isoformat(),
+            "novedades": [
+                {
+                    "uuid_cliente": str(uuid.uuid4()),
+                    "instalacion_id": str(self.inst_a.id),
+                    "titulo": "Audio inválido",
+                    "descripcion": "Contenido adulterado",
+                    "audio_base64": base64.b64encode(b"NO_ES_UN_AUDIO_VALIDO_12345").decode("ascii"),
+                    "audio_mime": "audio/webm",
+                    "registrado_en_dispositivo": self.ahora.isoformat(),
+                }
+            ],
+        }
+        resp_af = self.cliente.post(url, payload_audio_falso, format="json")
+        self.assertEqual(resp_af.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_af.data["novedades"][0]["estado"], "RECHAZADO")
+        self.assertEqual(NovedadRonda.objects.count(), 0)
+
+        # 2. Formatos OGG, M4A y MP3 válidos son aceptados
+        for mime, cabecera, ext in [
+            ("audio/ogg;codecs=opus", b"OggS\x00\x02", ".ogg"),
+            ("audio/mp4", b"\x00\x00\x00\x18ftypM4A ", ".m4a"),
+            ("audio/mpeg", b"ID3\x03\x00\x00\x00", ".mp3"),
+        ]:
+            nov_uid = str(uuid.uuid4())
+            resp_ok = self.cliente.post(
+                url,
+                {
+                    "dispositivo_id": "pwa-test-mm",
+                    "enviado_en_dispositivo": self.ahora.isoformat(),
+                    "novedades": [
+                        {
+                            "uuid_cliente": nov_uid,
+                            "instalacion_id": str(self.inst_a.id),
+                            "titulo": f"Audio {ext}",
+                            "descripcion": "Prueba formato válido",
+                            "audio_base64": self._audio_b64(cabecera),
+                            "audio_mime": mime,
+                            "registrado_en_dispositivo": self.ahora.isoformat(),
+                        }
+                    ],
+                },
+                format="json",
+            )
+            self.assertEqual(resp_ok.status_code, status.HTTP_200_OK)
+            self.assertEqual(resp_ok.data["novedades"][0]["estado"], "CREADO")
+            nov_obj = NovedadRonda.objects.get(empresa=self.empresa_a, uuid_cliente=nov_uid)
+            self.assertTrue(nov_obj.audio_novedad.name.endswith(ext))
+
+        # 3. Audio excede tamaño máximo configurado -> RECHAZADO
+        with self.settings(CENTRIQ_MAX_BYTES_AUDIO=20):
+            resp_grande = self.cliente.post(
+                url,
+                {
+                    "dispositivo_id": "pwa-test-mm",
+                    "enviado_en_dispositivo": self.ahora.isoformat(),
+                    "novedades": [
+                        {
+                            "uuid_cliente": str(uuid.uuid4()),
+                            "instalacion_id": str(self.inst_a.id),
+                            "titulo": "Audio grande",
+                            "descripcion": "Supera límite",
+                            "audio_base64": self._audio_b64(b"\x1a\x45\xdf\xa3", relleno=40),
+                            "audio_mime": "audio/webm",
+                            "registrado_en_dispositivo": self.ahora.isoformat(),
+                        }
+                    ],
+                },
+                format="json",
+            )
+            self.assertEqual(resp_grande.status_code, status.HTTP_200_OK)
+            self.assertEqual(resp_grande.data["novedades"][0]["estado"], "RECHAZADO")
+
+        # 4. Atomicidad: si la 2da foto de `fotos` es corrupta, no se persiste ni novedad ni 1ra foto
+        antes_nov = NovedadRonda.objects.count()
+        antes_fotos = FotoNovedad.objects.count()
+        resp_corrupta = self.cliente.post(
+            url,
+            {
+                "dispositivo_id": "pwa-test-mm",
+                "enviado_en_dispositivo": self.ahora.isoformat(),
+                "novedades": [
+                    {
+                        "uuid_cliente": str(uuid.uuid4()),
+                        "instalacion_id": str(self.inst_a.id),
+                        "titulo": "Foto corrupta en galería",
+                        "descripcion": "Segunda foto malformada",
+                        "fotos": [
+                            {
+                                "uuid_cliente": str(uuid.uuid4()),
+                                "orden": 1,
+                                "evidencia_base64": _crear_imagen_base64("JPEG"),
+                                "evidencia_mime": "image/jpeg",
+                            },
+                            {
+                                "uuid_cliente": str(uuid.uuid4()),
+                                "orden": 2,
+                                "evidencia_base64": base64.b64encode(b"NO_ES_IMAGEN").decode("ascii"),
+                                "evidencia_mime": "image/jpeg",
+                            },
+                        ],
+                        "registrado_en_dispositivo": self.ahora.isoformat(),
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_corrupta.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_corrupta.data["novedades"][0]["estado"], "RECHAZADO")
+        self.assertEqual(NovedadRonda.objects.count(), antes_nov)
+        self.assertEqual(FotoNovedad.objects.count(), antes_fotos)
+
+        # 5. Más de 5 fotos o uuid_cliente duplicado en fotos -> 400 Bad Request
+        seis_fotos = [
+            {
+                "uuid_cliente": str(uuid.uuid4()),
+                "orden": i,
+                "evidencia_base64": _crear_imagen_base64("JPEG"),
+                "evidencia_mime": "image/jpeg",
+            }
+            for i in range(1, 7)
+        ]
+        resp_max = self.cliente.post(
+            url,
+            {
+                "dispositivo_id": "pwa-test-mm",
+                "enviado_en_dispositivo": self.ahora.isoformat(),
+                "novedades": [
+                    {
+                        "uuid_cliente": str(uuid.uuid4()),
+                        "instalacion_id": str(self.inst_a.id),
+                        "titulo": "Exceso fotos",
+                        "descripcion": "Más de 5 fotos",
+                        "fotos": seis_fotos,
+                        "registrado_en_dispositivo": self.ahora.isoformat(),
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_max.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 6. Aislamiento de modelo FotoNovedad.clean() entre empresas
+        nov_a = NovedadRonda.objects.por_empresa(self.empresa_a).first()
+        assert nov_a is not None
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        foto_cross = FotoNovedad(
+            empresa=self.empresa_b,
+            novedad=nov_a,
+            uuid_cliente=uuid.uuid4(),
+            orden=1,
+        )
+        with self.assertRaises(DjangoValidationError):
+            foto_cross.clean()

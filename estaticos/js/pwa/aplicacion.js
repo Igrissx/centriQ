@@ -15,37 +15,47 @@ import {
   actualizarMarcajeLocal,
   contarPendientes,
   descartarRechazado,
+  eliminarAudioEvidencia,
   encolarEjecucionRonda,
   encolarMarcaje,
   encolarNovedad,
   generarUuidV4,
+  guardarAudioEvidencia,
   guardarConfigDispositivo,
   guardarRondaActiva,
   limpiarDatosLocales,
   limpiarRondaActiva,
   listarHistorialLocal,
   listarPendientes,
+  obtenerAudioEvidencia,
   obtenerConfigDispositivo,
   obtenerGuardiasPin,
   obtenerItemCola,
   obtenerRondaActiva,
   obtenerUltimaEmpresaActiva,
-} from "./base_datos_local.js?v=10";
-import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=10";
+} from "./base_datos_local.js?v=11";
+import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=11";
+import {
+  ControladorGrabadorAudio,
+  MAX_SEGUNDOS_AUDIO,
+  formatearDuracionAudio,
+  soportaGrabacionAudio,
+} from "./grabador_audio.js?v=11";
 import {
   ControladorLectorQr,
   calcularPinHash,
   obtenerPosicionGps,
   validarQrOffline,
-} from "./lector_qr.js?v=10";
+} from "./lector_qr.js?v=11";
 import {
   iniciarObservadorRed,
   precargarDatosMovil,
   sincronizarPendientes,
   vincularDispositivo,
-} from "./sincronizador.js?v=10";
+} from "./sincronizador.js?v=11";
 
 const DURACION_BIENVENIDA_MS = 1200;
+const MAX_FOTOS_POR_NOVEDAD = 5;
 
 /** Estado central de la aplicación PWA */
 const estadoApp = {
@@ -61,8 +71,10 @@ const estadoApp = {
   vistaActiva: "ronda",
   marcajeEnEdicion: null,
   gpsActual: null,
-  fotoMarcaje: null,
-  fotoNovedad: null,
+  fotosMarcaje: [],
+  fotosNovedad: [],
+  audioMarcaje: null,
+  audioNovedad: null,
   ultimoMarcajeUuid: null,
   ultimoMarcajeInstalacionId: null,
   ultimoMarcajeTurnoId: null,
@@ -73,6 +85,9 @@ const estadoApp = {
 
 let lectorQr = null;
 let intervaloCronometro = null;
+let grabadorAudioMarcaje = null;
+let grabadorAudioNovedad = null;
+let temporizadorMensajeBarra = null;
 
 // Estado efímero del teclado PIN (NUNCA se persiste ni se loguea)
 let pinTemporal = "";
@@ -114,6 +129,13 @@ function formatearCronometro(totalSegundos) {
   return `${String(horas).padStart(2, "0")}:${String(minutos).padStart(2, "0")}:${String(segundos).padStart(2, "0")}`;
 }
 
+function formatearCronometroCorto(totalSegundos) {
+  const seg = Math.max(0, Math.floor(Number(totalSegundos || 0)));
+  const minutosTotales = Math.floor(seg / 60);
+  const segundos = seg % 60;
+  return `${String(minutosTotales).padStart(2, "0")}:${String(segundos).padStart(2, "0")}`;
+}
+
 function formatearTramoCorto(totalSegundos) {
   const seg = Math.max(0, Math.floor(Number(totalSegundos || 0)));
   const horas = Math.floor(seg / 3600);
@@ -143,21 +165,36 @@ function obtenerGuardiaActivoId() {
   return null;
 }
 
+/**
+ * Muestra un mensaje de estado breve integrado dentro de la barra superior
+ * (sin toasts flotantes que cubran controles).
+ * @param {string} mensaje
+ * @param {"info" | "exito" | "alerta" | "error"} [tipo]
+ */
 function mostrarNotificacion(mensaje, tipo = "info") {
-  const contenedor = el("zona-notificaciones");
+  const contenedor = el("estado-barra-superior");
   if (!contenedor) {
     return;
   }
-  const aviso = document.createElement("div");
-  aviso.className = `notificacion notificacion--${tipo}`;
-  aviso.setAttribute("role", "status");
-  aviso.textContent = mensaje;
-  contenedor.appendChild(aviso);
+  const tiposValidos = new Set(["info", "exito", "alerta", "error"]);
+  const tipoSeguro = tiposValidos.has(tipo) ? tipo : "info";
 
-  setTimeout(() => {
-    aviso.classList.add("notificacion--ocultar");
-    setTimeout(() => aviso.remove(), 250);
-  }, 3800);
+  if (temporizadorMensajeBarra) {
+    clearTimeout(temporizadorMensajeBarra);
+    temporizadorMensajeBarra = null;
+  }
+
+  contenedor.className = `barra-superior__mensaje barra-superior__mensaje--${tipoSeguro}`;
+  contenedor.textContent = String(mensaje || "");
+  contenedor.hidden = !mensaje;
+
+  if (mensaje) {
+    temporizadorMensajeBarra = setTimeout(() => {
+      contenedor.hidden = true;
+      contenedor.textContent = "";
+      temporizadorMensajeBarra = null;
+    }, 4200);
+  }
 }
 
 /**
@@ -255,6 +292,8 @@ function actualizarCabeceraEscaner() {
 
 function actualizarCronometroUi() {
   const banner = el("banner-ronda-activa");
+  const cronoBarra = el("cronometro-barra-superior");
+  const cronoBarraTexto = el("cronometro-barra-texto");
   const relojTotal = el("cronometro-total");
   const relojTramo = el("cronometro-tramo");
   const badgeProgreso = el("progreso-ronda-badge");
@@ -270,6 +309,8 @@ function actualizarCronometroUi() {
   const ronda = estadoApp.rondaActiva;
   if (!ronda) {
     if (banner) banner.hidden = true;
+    if (cronoBarra) cronoBarra.hidden = true;
+    if (cronoBarraTexto) cronoBarraTexto.textContent = "00:00";
     if (vistaInicio) vistaInicio.hidden = false;
     if (vistaEnCurso) vistaEnCurso.hidden = true;
     if (intervaloCronometro) {
@@ -293,6 +334,8 @@ function actualizarCronometroUi() {
     estadoApp.guardiaActivo?.nombre_completo || ronda.guardia_nombre || "Guardia";
 
   if (banner) banner.hidden = false;
+  if (cronoBarra) cronoBarra.hidden = false;
+  if (cronoBarraTexto) cronoBarraTexto.textContent = formatearCronometroCorto(segTotal);
   if (vistaInicio) vistaInicio.hidden = true;
   if (vistaEnCurso) vistaEnCurso.hidden = false;
   if (badgeGuardia) badgeGuardia.textContent = nombreGuardia;
@@ -552,7 +595,8 @@ async function manejarIniciarRonda(instalacionForzada = null, opciones = {}) {
 
     estadoApp.rondaActiva = nuevaRonda;
     estadoApp.marcajeEnEdicion = null;
-    estadoApp.fotoMarcaje = null;
+    estadoApp.fotosMarcaje = [];
+    limpiarAudioTemporal("marcaje", { eliminarBorrador: false });
     await guardarRondaActiva(estadoApp.empresaId, nuevaRonda);
     await encolarEjecucionRonda(
       estadoApp.empresaId,
@@ -653,20 +697,20 @@ async function cerrarRondaActiva(opciones = {}) {
   await limpiarRondaActiva(estadoApp.empresaId);
 
   // Limpiar completamente la sesión temporal del guardia en memoria y formularios
+  detenerGrabadoresActivos();
   estadoApp.guardiaActivo = null;
   estadoApp.rondaActiva = null;
   estadoApp.marcajeEnEdicion = null;
-  estadoApp.fotoMarcaje = null;
-  estadoApp.fotoNovedad = null;
+  estadoApp.fotosMarcaje = [];
+  estadoApp.fotosNovedad = [];
+  limpiarAudioTemporal("marcaje", { eliminarBorrador: false });
+  limpiarAudioTemporal("novedad", { eliminarBorrador: false });
   estadoApp.gpsActual = null;
   estadoApp.ultimoMarcajeUuid = null;
   estadoApp.ultimoMarcajeInstalacionId = null;
   estadoApp.ultimoMarcajeTurnoId = null;
   limpiarFormularioPunto();
-  const formNovedad = el("form-novedad");
-  if (formNovedad) {
-    formNovedad.reset();
-  }
+  limpiarFormularioNovedad();
 
   actualizarCronometroUi();
   await cambiarVista("ronda");
@@ -1070,7 +1114,8 @@ async function renderizarVistaRonda() {
       let insigniaEstado = '<span class="etiqueta etiqueta--neutro">Pendiente</span>';
       let etiquetaTramo = "";
       if (enRondaActual) {
-        insigniaEstado = `<span class="etiqueta etiqueta--exito">Marcado ${escaparHtml(formatearHoraCorta(enRondaActual.registrado_en_dispositivo))}</span>`;
+        const sufijoSn = enRondaActual.sin_novedad ? " · S/N" : "";
+        insigniaEstado = `<span class="etiqueta etiqueta--exito">Marcado ${escaparHtml(formatearHoraCorta(enRondaActual.registrado_en_dispositivo))}${sufijoSn}</span>`;
         if (enRondaActual.segundos_desde_anterior !== null && enRondaActual.segundos_desde_anterior !== undefined) {
           etiquetaTramo = `<span class="etiqueta etiqueta--neutro">Tramo ${escaparHtml(formatearTramoCorto(enRondaActual.segundos_desde_anterior))}</span>`;
         }
@@ -1191,6 +1236,9 @@ async function renderizarVistaCola() {
             : item.estado_sincronizacion === "RECHAZADO"
               ? "etiqueta--error"
               : "etiqueta--ambar";
+        const cantFotos = Number(item.cantidad_fotos || (item.tiene_foto ? 1 : 0));
+        const textoFotos =
+          cantFotos > 1 ? ` · ${cantFotos} fotos` : cantFotos === 1 ? " · Con foto" : "";
         return `
           <article class="item-cola">
             <div class="fila-espaciada">
@@ -1199,7 +1247,9 @@ async function renderizarVistaCola() {
             </div>
             <p class="texto-micro">
               ${escaparHtml(item.tipo)} · ${escaparHtml(formatearHoraCorta(item.registrado_en_dispositivo))}
-              ${item.tiene_foto ? " · Con foto" : ""}
+              ${item.sin_novedad ? " · S/N" : ""}
+              ${textoFotos}
+              ${item.tiene_audio ? " · Con audio" : ""}
               ${item.capturado_sin_conexion ? " · Offline" : ""}
             </p>
           </article>
@@ -1238,6 +1288,14 @@ async function cambiarVista(nombreVista, opciones = {}) {
   if (nombreVista !== "escanear" && lectorQr?.estaActivo()) {
     await lectorQr.detener();
     actualizarBotonCamara();
+  }
+  if (nombreVista !== "escanear" && grabadorAudioMarcaje?.estaGrabando()) {
+    grabadorAudioMarcaje.cancelar();
+    actualizarUiAudio("marcaje", { grabando: false });
+  }
+  if (nombreVista !== "novedad" && grabadorAudioNovedad?.estaGrabando()) {
+    grabadorAudioNovedad.cancelar();
+    actualizarUiAudio("novedad", { grabando: false });
   }
 
   document.querySelectorAll("[data-panel]").forEach((seccion) => {
@@ -1330,6 +1388,7 @@ async function ocultarCamaraQr() {
 
 function mostrarBloquePostEscaneo(marcajeInfo) {
   const bloquePost = el("bloque-post-escaneo");
+  const bloqueSn = el("bloque-accion-rapida-sn");
   const resultadoBox = el("resultado-validacion-qr");
   const gpsInfo = el("estado-gps-marcaje");
   const etiquetaFotoReq = el("aviso-foto-requerida");
@@ -1339,6 +1398,7 @@ function mostrarBloquePostEscaneo(marcajeInfo) {
   const formMarcaje = el("form-confirmar-marcaje");
 
   if (bloquePost) bloquePost.hidden = false;
+  if (bloqueSn) bloqueSn.hidden = false;
   if (formMarcaje) formMarcaje.hidden = false;
 
   const ronda = estadoApp.rondaActiva;
@@ -1376,10 +1436,13 @@ function mostrarBloquePostEscaneo(marcajeInfo) {
   if (avisoCompleta) avisoCompleta.hidden = !completa;
   if (btnSiguiente) btnSiguiente.hidden = completa;
   if (btnTerminar) btnTerminar.hidden = !completa;
+  renderizarGaleriaFotos("marcaje");
+  actualizarUiAudio("marcaje", { grabando: Boolean(grabadorAudioMarcaje?.estaGrabando()) });
 }
 
 function mostrarEstadoRondaCompletaSinEdicion() {
   const bloquePost = el("bloque-post-escaneo");
+  const bloqueSn = el("bloque-accion-rapida-sn");
   const resultadoBox = el("resultado-validacion-qr");
   const gpsInfo = el("estado-gps-marcaje");
   const avisoCompleta = el("aviso-ronda-completa");
@@ -1388,6 +1451,7 @@ function mostrarEstadoRondaCompletaSinEdicion() {
   const btnTerminar = el("btn-terminar-ronda-paso");
 
   if (bloquePost) bloquePost.hidden = false;
+  if (bloqueSn) bloqueSn.hidden = true;
   if (resultadoBox) resultadoBox.hidden = true;
   if (gpsInfo) gpsInfo.textContent = "";
   if (avisoCompleta) avisoCompleta.hidden = false;
@@ -1396,26 +1460,375 @@ function mostrarEstadoRondaCompletaSinEdicion() {
   if (btnTerminar) btnTerminar.hidden = false;
 }
 
+// ============================================================================
+// GALERÍA DE MÚLTIPLES FOTOS (HASTA 5) Y GRABADOR DE AUDIO EN NOVEDADES
+// ============================================================================
+
+function obtenerListaFotos(tipo) {
+  return tipo === "novedad" ? estadoApp.fotosNovedad : estadoApp.fotosMarcaje;
+}
+
+function establecerListaFotos(tipo, lista) {
+  if (tipo === "novedad") {
+    estadoApp.fotosNovedad = lista;
+  } else {
+    estadoApp.fotosMarcaje = lista;
+  }
+}
+
+function renderizarGaleriaFotos(tipo) {
+  const lista = obtenerListaFotos(tipo);
+  const galeria = el(tipo === "novedad" ? "galeria-fotos-novedad" : "galeria-fotos-marcaje");
+  const meta = el(tipo === "novedad" ? "meta-foto-novedad" : "meta-foto-marcaje");
+
+  if (meta) {
+    const totalKb = lista.reduce((acc, f) => acc + Number(f.tamano_kb || 0), 0);
+    meta.textContent =
+      lista.length > 0
+        ? `${lista.length} / ${MAX_FOTOS_POR_NOVEDAD} fotografía${lista.length === 1 ? "" : "s"} adjunta${lista.length === 1 ? "" : "s"} (${totalKb} KB JPEG)`
+        : `0 / ${MAX_FOTOS_POR_NOVEDAD} fotografías adjuntas`;
+  }
+
+  if (!galeria) {
+    return;
+  }
+
+  galeria.innerHTML = "";
+  galeria.hidden = lista.length === 0;
+
+  for (const foto of lista) {
+    const tarjeta = document.createElement("div");
+    tarjeta.className = "miniatura-foto";
+
+    const img = document.createElement("img");
+    img.className = "miniatura-foto__img";
+    img.src = foto.vista_previa_data_url;
+    img.alt = `Fotografía de evidencia #${foto.orden}`;
+
+    const badgeOrden = document.createElement("span");
+    badgeOrden.className = "miniatura-foto__orden";
+    badgeOrden.textContent = `#${foto.orden}`;
+
+    const badgeKb = document.createElement("span");
+    badgeKb.className = "miniatura-foto__kb";
+    badgeKb.textContent = `${foto.tamano_kb || 1} KB`;
+
+    const btnEliminar = document.createElement("button");
+    btnEliminar.type = "button";
+    btnEliminar.className = "miniatura-foto__eliminar";
+    btnEliminar.setAttribute("aria-label", `Eliminar fotografía ${foto.orden}`);
+    btnEliminar.textContent = "✕";
+    btnEliminar.addEventListener("click", () => {
+      eliminarFotoDeGaleria(tipo, foto.uuid_cliente);
+    });
+
+    tarjeta.appendChild(img);
+    tarjeta.appendChild(badgeOrden);
+    tarjeta.appendChild(badgeKb);
+    tarjeta.appendChild(btnEliminar);
+    galeria.appendChild(tarjeta);
+  }
+}
+
+async function persistirFotosBorradorMarcaje() {
+  if (!estadoApp.empresaId || !estadoApp.marcajeEnEdicion?.uuid_cliente) {
+    return;
+  }
+  const primera = estadoApp.fotosMarcaje[0] || null;
+  const fotosCompactas = estadoApp.fotosMarcaje.map((f) => ({
+    uuid_cliente: f.uuid_cliente,
+    orden: f.orden,
+    evidencia_base64: f.evidencia_base64,
+    evidencia_mime: f.evidencia_mime,
+    tamano_kb: f.tamano_kb,
+  }));
+  await actualizarMarcajeLocal(estadoApp.empresaId, estadoApp.marcajeEnEdicion.uuid_cliente, {
+    evidencia_base64: primera?.evidencia_base64 || null,
+    evidencia_mime: primera?.evidencia_mime || null,
+    fotos_borrador: fotosCompactas,
+  });
+}
+
+async function eliminarFotoDeGaleria(tipo, uuidFoto) {
+  const actual = obtenerListaFotos(tipo);
+  const filtrada = actual
+    .filter((f) => f.uuid_cliente !== uuidFoto)
+    .map((f, idx) => ({ ...f, orden: idx + 1 }));
+  establecerListaFotos(tipo, filtrada);
+  renderizarGaleriaFotos(tipo);
+
+  if (tipo === "marcaje") {
+    await persistirFotosBorradorMarcaje();
+  }
+}
+
+async function agregarArchivosFotos(archivos, tipo) {
+  const listaArchivos = Array.from(archivos || []);
+  if (listaArchivos.length === 0) {
+    return;
+  }
+  const listaActual = [...obtenerListaFotos(tipo)];
+  const disponibles = MAX_FOTOS_POR_NOVEDAD - listaActual.length;
+  if (disponibles <= 0) {
+    mostrarNotificacion(
+      `Máximo ${MAX_FOTOS_POR_NOVEDAD} fotografías por novedad. Elimina una para agregar otra.`,
+      "alerta"
+    );
+    return;
+  }
+
+  const aProcesar = listaArchivos.slice(0, disponibles);
+  if (listaArchivos.length > disponibles) {
+    mostrarNotificacion(
+      `Se adjuntaron ${disponibles} foto(s) hasta el límite de ${MAX_FOTOS_POR_NOVEDAD}.`,
+      "alerta"
+    );
+  }
+
+  for (const archivo of aProcesar) {
+    try {
+      const comprimida = await comprimirFotoEvidencia(archivo);
+      listaActual.push({
+        uuid_cliente: generarUuidV4(),
+        orden: listaActual.length + 1,
+        evidencia_base64: comprimida.evidencia_base64,
+        evidencia_mime: comprimida.evidencia_mime,
+        vista_previa_data_url: comprimida.vista_previa_data_url,
+        ancho: comprimida.ancho,
+        alto: comprimida.alto,
+        tamano_kb: comprimida.tamano_kb,
+      });
+    } catch (error) {
+      mostrarNotificacion(error?.message || "No se pudo procesar una de las fotografías.", "error");
+    }
+  }
+
+  establecerListaFotos(tipo, listaActual);
+  renderizarGaleriaFotos(tipo);
+
+  if (tipo === "marcaje") {
+    if (listaActual.length >= 2 && !estadoApp.usuarioDesmarcoNovedadPunto) {
+      const checkNovedad = el("check-es-novedad-punto");
+      const camposExtra = el("campos-extra-novedad-punto");
+      if (checkNovedad) checkNovedad.checked = true;
+      if (camposExtra) camposExtra.hidden = false;
+    }
+    await persistirFotosBorradorMarcaje();
+  }
+}
+
+function obtenerAudioEstado(tipo) {
+  return tipo === "novedad" ? estadoApp.audioNovedad : estadoApp.audioMarcaje;
+}
+
+function establecerAudioEstado(tipo, valor) {
+  if (tipo === "novedad") {
+    estadoApp.audioNovedad = valor;
+  } else {
+    estadoApp.audioMarcaje = valor;
+  }
+}
+
+function detenerGrabadoresActivos() {
+  if (grabadorAudioMarcaje?.estaGrabando()) {
+    grabadorAudioMarcaje.cancelar();
+  }
+  if (grabadorAudioNovedad?.estaGrabando()) {
+    grabadorAudioNovedad.cancelar();
+  }
+}
+
+function limpiarAudioTemporal(tipo, opciones = {}) {
+  const { eliminarBorrador = false } = opciones;
+  const actual = obtenerAudioEstado(tipo);
+  if (actual?.urlObjeto) {
+    try {
+      URL.revokeObjectURL(actual.urlObjeto);
+    } catch (_err) {
+      // Ignorar si ya fue revocada
+    }
+  }
+  establecerAudioEstado(tipo, null);
+
+  const player = el(`player-audio-${tipo}`);
+  if (player) {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+  }
+
+  actualizarUiAudio(tipo, { grabando: false, mensajeEstado: "" });
+
+  if (
+    eliminarBorrador &&
+    tipo === "marcaje" &&
+    estadoApp.empresaId &&
+    estadoApp.marcajeEnEdicion?.uuid_cliente
+  ) {
+    eliminarAudioEvidencia(estadoApp.empresaId, estadoApp.marcajeEnEdicion.uuid_cliente).catch(
+      () => {}
+    );
+  }
+}
+
+function actualizarUiAudio(tipo, opciones = {}) {
+  const { grabando = false, segundos = 0, mensajeEstado = null } = opciones;
+  const audioActual = obtenerAudioEstado(tipo);
+  const btnGrabar = el(`btn-grabar-audio-${tipo}`);
+  const btnDetener = el(`btn-detener-audio-${tipo}`);
+  const tiempoEl = el(`tiempo-audio-${tipo}`);
+  const previewWrap = el(`preview-audio-${tipo}-wrap`);
+  const metaEl = el(`meta-audio-${tipo}`);
+  const estadoEl = el(`estado-audio-${tipo}`);
+
+  const soportado = soportaGrabacionAudio();
+  if (btnGrabar) {
+    btnGrabar.hidden = grabando;
+    btnGrabar.disabled = !soportado;
+    btnGrabar.textContent = audioActual ? "🎙 Regrabar audio" : "🎙 Grabar audio";
+  }
+  if (btnDetener) {
+    btnDetener.hidden = !grabando;
+  }
+  if (tiempoEl) {
+    tiempoEl.hidden = !grabando;
+    tiempoEl.classList.toggle("audio-tiempo--grabando", grabando);
+    tiempoEl.textContent = `${formatearDuracionAudio(segundos)} / ${formatearDuracionAudio(MAX_SEGUNDOS_AUDIO)}`;
+  }
+  if (previewWrap) {
+    previewWrap.hidden = !audioActual || grabando;
+  }
+  if (metaEl && audioActual) {
+    metaEl.textContent = `Audio grabado (${formatearDuracionAudio(audioActual.duracion_segundos)} · ${audioActual.tamano_kb} KB)`;
+  }
+  if (estadoEl) {
+    if (!soportado) {
+      estadoEl.hidden = false;
+      estadoEl.textContent = "Este navegador no soporta grabación de audio.";
+    } else if (mensajeEstado !== null) {
+      estadoEl.hidden = !mensajeEstado;
+      estadoEl.textContent = mensajeEstado;
+    }
+  }
+}
+
+function vincularControlesAudio(tipo) {
+  const controlador = new ControladorGrabadorAudio({
+    alTick: (seg) => {
+      actualizarUiAudio(tipo, { grabando: true, segundos: seg });
+    },
+    alTerminar: async (resultado) => {
+      const anterior = obtenerAudioEstado(tipo);
+      if (anterior?.urlObjeto) {
+        try {
+          URL.revokeObjectURL(anterior.urlObjeto);
+        } catch (_err) {
+          // Ignorar
+        }
+      }
+      const urlObjeto = URL.createObjectURL(resultado.blob);
+      const registroAudio = {
+        blob: resultado.blob,
+        mime: resultado.mime,
+        duracion_segundos: resultado.duracion_segundos,
+        tamano_kb: resultado.tamano_kb,
+        urlObjeto,
+      };
+      establecerAudioEstado(tipo, registroAudio);
+
+      const player = el(`player-audio-${tipo}`);
+      if (player) {
+        player.src = urlObjeto;
+      }
+
+      actualizarUiAudio(tipo, {
+        grabando: false,
+        mensajeEstado: resultado.alcanzoLimite
+          ? "Grabación detenida automáticamente al alcanzar el límite de 60 segundos."
+          : "",
+      });
+
+      if (tipo === "marcaje") {
+        if (!estadoApp.usuarioDesmarcoNovedadPunto) {
+          const checkNovedad = el("check-es-novedad-punto");
+          const camposExtra = el("campos-extra-novedad-punto");
+          if (checkNovedad) checkNovedad.checked = true;
+          if (camposExtra) camposExtra.hidden = false;
+        }
+        if (estadoApp.empresaId && estadoApp.marcajeEnEdicion?.uuid_cliente) {
+          await guardarAudioEvidencia(
+            estadoApp.empresaId,
+            estadoApp.marcajeEnEdicion.uuid_cliente,
+            registroAudio
+          );
+        }
+      }
+    },
+    alError: (mensaje) => {
+      actualizarUiAudio(tipo, { grabando: false, mensajeEstado: mensaje });
+      mostrarNotificacion(mensaje, "alerta");
+    },
+  });
+
+  if (tipo === "novedad") {
+    grabadorAudioNovedad = controlador;
+  } else {
+    grabadorAudioMarcaje = controlador;
+  }
+
+  el(`btn-grabar-audio-${tipo}`)?.addEventListener("click", async () => {
+    const otro = tipo === "novedad" ? grabadorAudioMarcaje : grabadorAudioNovedad;
+    if (otro?.estaGrabando()) {
+      otro.cancelar();
+    }
+    actualizarUiAudio(tipo, { grabando: true, segundos: 0, mensajeEstado: "" });
+    const inicioOk = await controlador.iniciar();
+    if (!inicioOk) {
+      actualizarUiAudio(tipo, { grabando: false });
+    }
+  });
+
+  el(`btn-detener-audio-${tipo}`)?.addEventListener("click", () => {
+    controlador.detener();
+  });
+
+  el(`btn-descartar-audio-${tipo}`)?.addEventListener("click", () => {
+    limpiarAudioTemporal(tipo, { eliminarBorrador: tipo === "marcaje" });
+  });
+
+  actualizarUiAudio(tipo, { grabando: false, mensajeEstado: "" });
+}
+
 function limpiarFormularioPunto() {
+  if (grabadorAudioMarcaje?.estaGrabando()) {
+    grabadorAudioMarcaje.cancelar();
+  }
   const formMarcaje = el("form-confirmar-marcaje");
   if (formMarcaje) {
     formMarcaje.reset();
   }
-  const previewMarcaje = el("preview-foto-marcaje");
-  if (previewMarcaje) {
-    previewMarcaje.hidden = true;
-    previewMarcaje.src = "";
-  }
-  const metaFoto = el("meta-foto-marcaje");
-  if (metaFoto) {
-    metaFoto.textContent = "";
-  }
+  estadoApp.fotosMarcaje = [];
+  renderizarGaleriaFotos("marcaje");
+  limpiarAudioTemporal("marcaje", { eliminarBorrador: false });
+
   const camposExtra = el("campos-extra-novedad-punto");
   if (camposExtra) {
     camposExtra.hidden = true;
   }
-  estadoApp.fotoMarcaje = null;
   estadoApp.usuarioDesmarcoNovedadPunto = false;
+}
+
+function limpiarFormularioNovedad() {
+  if (grabadorAudioNovedad?.estaGrabando()) {
+    grabadorAudioNovedad.cancelar();
+  }
+  const formNovedad = el("form-novedad");
+  if (formNovedad) {
+    formNovedad.reset();
+  }
+  estadoApp.fotosNovedad = [];
+  renderizarGaleriaFotos("novedad");
+  limpiarAudioTemporal("novedad", { eliminarBorrador: false });
 }
 
 async function procesarQrLeido(textoQr) {
@@ -1603,13 +2016,26 @@ async function procesarQrLeido(textoQr) {
 }
 
 async function consolidarPuntoEnEdicion(opciones = {}) {
-  const { permitirSinFotoObligatoria = false } = opciones;
+  const { permitirSinFotoObligatoria = false, forzarSinNovedad = false } = opciones;
   const marcaje = estadoApp.marcajeEnEdicion;
   if (!estadoApp.empresaId || !marcaje) {
     return true;
   }
 
-  if (marcaje.punto.requiere_foto && !estadoApp.fotoMarcaje && !permitirSinFotoObligatoria) {
+  if (grabadorAudioMarcaje?.estaGrabando()) {
+    if (forzarSinNovedad) {
+      grabadorAudioMarcaje.cancelar();
+      actualizarUiAudio("marcaje", { grabando: false });
+    } else {
+      mostrarNotificacion("Detén la grabación de audio antes de continuar.", "alerta");
+      return false;
+    }
+  }
+
+  const fotosLista = estadoApp.fotosMarcaje || [];
+  const primeraFoto = fotosLista[0] || null;
+
+  if (marcaje.punto.requiere_foto && fotosLista.length === 0 && !permitirSinFotoObligatoria) {
     mostrarNotificacion(
       "Este punto de control exige fotografía de evidencia obligatoria antes de continuar.",
       "alerta"
@@ -1617,23 +2043,31 @@ async function consolidarPuntoEnEdicion(opciones = {}) {
     return false;
   }
 
-  const observacion = el("input-observacion-marcaje")?.value?.trim() || "";
-  const checkNovedad = Boolean(el("check-es-novedad-punto")?.checked);
-  const categoria = el("select-categoria-punto")?.value || "INCIDENCIA_OPERATIVA";
-  const severidad = el("select-severidad-punto")?.value || "MEDIA";
   const gps = marcaje.gps || estadoApp.gpsActual || {
     latitud: null,
     longitud: null,
     precision_gps_metros: null,
   };
 
+  const observacion = forzarSinNovedad
+    ? ""
+    : el("input-observacion-marcaje")?.value?.trim() || "";
+  const audioCapturado = forzarSinNovedad ? null : estadoApp.audioMarcaje;
+  const checkNovedad = forzarSinNovedad
+    ? false
+    : Boolean(el("check-es-novedad-punto")?.checked);
+  const sinNovedad = Boolean(forzarSinNovedad && !checkNovedad);
+  const categoria = el("select-categoria-punto")?.value || "INCIDENCIA_OPERATIVA";
+  const severidad = el("select-severidad-punto")?.value || "MEDIA";
+
   await actualizarMarcajeLocal(
     estadoApp.empresaId,
     marcaje.uuid_cliente,
     {
       observacion,
-      evidencia_base64: estadoApp.fotoMarcaje?.evidencia_base64 || null,
-      evidencia_mime: estadoApp.fotoMarcaje?.evidencia_mime || null,
+      sin_novedad: sinNovedad,
+      evidencia_base64: primeraFoto?.evidencia_base64 || null,
+      evidencia_mime: primeraFoto?.evidencia_mime || null,
       latitud: gps.latitud,
       longitud: gps.longitud,
       precision_gps_metros: gps.precision_gps_metros,
@@ -1642,6 +2076,19 @@ async function consolidarPuntoEnEdicion(opciones = {}) {
   );
 
   if (checkNovedad) {
+    const fotosPayload = fotosLista.map((foto, idx) => ({
+      uuid_cliente: foto.uuid_cliente,
+      orden: idx + 1,
+      evidencia_base64: foto.evidencia_base64,
+      evidencia_mime: foto.evidencia_mime,
+    }));
+
+    const descripcionNovedad =
+      observacion ||
+      (audioCapturado
+        ? `Nota de audio registrada en ${marcaje.punto.nombre}.`
+        : `Evidencia fotográfica registrada en ${marcaje.punto.nombre}.`);
+
     await encolarNovedad(estadoApp.empresaId, {
       uuid_cliente: generarUuidV4(),
       ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva?.uuid_cliente || null,
@@ -1652,15 +2099,19 @@ async function consolidarPuntoEnEdicion(opciones = {}) {
       categoria,
       severidad,
       titulo: `Novedad en ${marcaje.punto.nombre}`.slice(0, 120),
-      descripcion:
-        observacion || `Evidencia fotográfica registrada en ${marcaje.punto.nombre}.`,
+      descripcion: descripcionNovedad,
       latitud: gps.latitud,
       longitud: gps.longitud,
-      evidencia_base64: estadoApp.fotoMarcaje?.evidencia_base64 || null,
-      evidencia_mime: estadoApp.fotoMarcaje?.evidencia_mime || null,
+      fotos: fotosPayload,
+      audio_blob: audioCapturado?.blob || null,
+      audio_mime: audioCapturado?.mime || null,
+      audio_duracion_segundos: audioCapturado?.duracion_segundos || 0,
       registrado_en_dispositivo: new Date().toISOString(),
     });
   }
+
+  // Limpiar audio borrador asociado al UUID del marcaje (si había)
+  eliminarAudioEvidencia(estadoApp.empresaId, marcaje.uuid_cliente).catch(() => {});
 
   estadoApp.ultimoMarcajeUuid = marcaje.uuid_cliente;
   estadoApp.ultimoMarcajeInstalacionId = String(marcaje.instalacion.id);
@@ -1668,6 +2119,11 @@ async function consolidarPuntoEnEdicion(opciones = {}) {
   estadoApp.marcajeEnEdicion = null;
 
   if (estadoApp.rondaActiva) {
+    if (Array.isArray(estadoApp.rondaActiva.marcajes_ronda)) {
+      estadoApp.rondaActiva.marcajes_ronda = estadoApp.rondaActiva.marcajes_ronda.map((m) =>
+        m.uuid_cliente === marcaje.uuid_cliente ? { ...m, sin_novedad: sinNovedad } : m
+      );
+    }
     estadoApp.rondaActiva.punto_en_edicion = null;
     await guardarRondaActiva(estadoApp.empresaId, estadoApp.rondaActiva);
   }
@@ -1681,6 +2137,41 @@ async function consolidarPuntoEnEdicion(opciones = {}) {
   await actualizarIndicadorRedYPendientes();
   await renderizarVistaRonda();
   return true;
+}
+
+/**
+ * Acción rápida "S/N — Sin novedad": guarda el marcaje con `sin_novedad: true`
+ * en IndexedDB y avanza de inmediato al siguiente punto (reactivando cámara)
+ * o muestra "Terminar ronda" si era el último punto.
+ */
+async function manejarMarcarSinNovedad() {
+  const marcaje = estadoApp.marcajeEnEdicion;
+  if (!marcaje) {
+    return;
+  }
+  const eraUltimo = Boolean(marcaje.ronda_completa || rondaEstaCompleta(estadoApp.rondaActiva));
+  const nombrePunto = marcaje.punto?.nombre || "Punto";
+
+  const consolidado = await consolidarPuntoEnEdicion({ forzarSinNovedad: true });
+  if (!consolidado) {
+    return;
+  }
+
+  if (navigator.onLine) {
+    ejecutarSincronizacionManual(true).catch(() => {});
+  }
+
+  if (eraUltimo) {
+    await ocultarCamaraQr();
+    mostrarEstadoRondaCompletaSinEdicion();
+    mostrarNotificacion(
+      `${nombrePunto} registrado S/N. ¡Ronda completa! Presiona Terminar ronda.`,
+      "exito"
+    );
+  } else {
+    mostrarNotificacion(`${nombrePunto} registrado S/N. Escanea el siguiente punto.`, "exito");
+    await activarCamaraQr();
+  }
 }
 
 async function manejarSiguientePunto(evento) {
@@ -1744,6 +2235,11 @@ async function manejarGuardarNovedad(evento) {
     return;
   }
 
+  if (grabadorAudioNovedad?.estaGrabando()) {
+    mostrarNotificacion("Detén la grabación de audio antes de guardar la novedad.", "alerta");
+    return;
+  }
+
   const titulo = el("input-novedad-titulo")?.value?.trim() || "";
   const descripcion = el("input-novedad-descripcion")?.value?.trim() || "";
   const categoria = el("select-novedad-categoria")?.value || "INCIDENCIA_OPERATIVA";
@@ -1763,6 +2259,13 @@ async function manejarGuardarNovedad(evento) {
       ? estadoApp.ultimoMarcajeUuid
       : null;
 
+  const fotosPayload = (estadoApp.fotosNovedad || []).map((foto, idx) => ({
+    uuid_cliente: foto.uuid_cliente,
+    orden: idx + 1,
+    evidencia_base64: foto.evidencia_base64,
+    evidencia_mime: foto.evidencia_mime,
+  }));
+
   await encolarNovedad(estadoApp.empresaId, {
     uuid_cliente: generarUuidV4(),
     ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva?.uuid_cliente || null,
@@ -1776,25 +2279,14 @@ async function manejarGuardarNovedad(evento) {
     descripcion,
     latitud: gps.latitud,
     longitud: gps.longitud,
-    evidencia_base64: estadoApp.fotoNovedad?.evidencia_base64 || null,
-    evidencia_mime: estadoApp.fotoNovedad?.evidencia_mime || null,
+    fotos: fotosPayload,
+    audio_blob: estadoApp.audioNovedad?.blob || null,
+    audio_mime: estadoApp.audioNovedad?.mime || null,
+    audio_duracion_segundos: estadoApp.audioNovedad?.duracion_segundos || 0,
     registrado_en_dispositivo: new Date().toISOString(),
   });
 
-  estadoApp.fotoNovedad = null;
-  const form = el("form-novedad");
-  if (form) {
-    form.reset();
-  }
-  const preview = el("preview-foto-novedad");
-  if (preview) {
-    preview.hidden = true;
-    preview.src = "";
-  }
-  const metaFoto = el("meta-foto-novedad");
-  if (metaFoto) {
-    metaFoto.textContent = "";
-  }
+  limpiarFormularioNovedad();
 
   const tipoAviso = severidad === "CRITICA" || severidad === "ALTA" ? "error" : "exito";
   mostrarNotificacion(
@@ -1907,19 +2399,58 @@ async function cargarPrecargaInicial(anunciar = false) {
       const itemCola = await obtenerItemCola(estadoApp.empresaId, puntoPendiente.uuid_cliente);
       if (itemCola && itemCola.estado_envio === "BORRADOR") {
         estadoApp.marcajeEnEdicion = puntoPendiente;
-        if (itemCola.payload?.evidencia_base64) {
+        if (Array.isArray(itemCola.fotos_borrador) && itemCola.fotos_borrador.length > 0) {
+          estadoApp.fotosMarcaje = itemCola.fotos_borrador.map((f, idx) => {
+            const mime = f.evidencia_mime || "image/jpeg";
+            return {
+              uuid_cliente: f.uuid_cliente || generarUuidV4(),
+              orden: idx + 1,
+              evidencia_base64: f.evidencia_base64,
+              evidencia_mime: mime,
+              vista_previa_data_url: `data:${mime};base64,${f.evidencia_base64}`,
+              tamano_kb: f.tamano_kb || Math.max(1, Math.round((f.evidencia_base64.length * 3) / 4096)),
+            };
+          });
+        } else if (itemCola.payload?.evidencia_base64) {
           const mime = itemCola.payload.evidencia_mime || "image/jpeg";
-          estadoApp.fotoMarcaje = {
-            evidencia_base64: itemCola.payload.evidencia_base64,
-            evidencia_mime: mime,
-            vista_previa_data_url: `data:${mime};base64,${itemCola.payload.evidencia_base64}`,
-          };
-          const preview = el("preview-foto-marcaje");
-          if (preview) {
-            preview.src = estadoApp.fotoMarcaje.vista_previa_data_url;
-            preview.hidden = false;
-          }
+          estadoApp.fotosMarcaje = [
+            {
+              uuid_cliente: generarUuidV4(),
+              orden: 1,
+              evidencia_base64: itemCola.payload.evidencia_base64,
+              evidencia_mime: mime,
+              vista_previa_data_url: `data:${mime};base64,${itemCola.payload.evidencia_base64}`,
+              tamano_kb: Math.max(
+                1,
+                Math.round((itemCola.payload.evidencia_base64.length * 3) / 4096)
+              ),
+            },
+          ];
+        } else {
+          estadoApp.fotosMarcaje = [];
         }
+        renderizarGaleriaFotos("marcaje");
+
+        const audioBorrador = await obtenerAudioEvidencia(
+          estadoApp.empresaId,
+          puntoPendiente.uuid_cliente
+        );
+        if (audioBorrador?.blob) {
+          const urlObjeto = URL.createObjectURL(audioBorrador.blob);
+          estadoApp.audioMarcaje = {
+            blob: audioBorrador.blob,
+            mime: audioBorrador.mime,
+            duracion_segundos: audioBorrador.duracion_segundos || 0,
+            tamano_kb: audioBorrador.tamano_kb || 1,
+            urlObjeto,
+          };
+          const player = el("player-audio-marcaje");
+          if (player) {
+            player.src = urlObjeto;
+          }
+          actualizarUiAudio("marcaje", { grabando: false });
+        }
+
         const inputObs = el("input-observacion-marcaje");
         if (inputObs && itemCola.payload?.observacion) {
           inputObs.value = itemCola.payload.observacion;
@@ -2043,6 +2574,7 @@ async function manejarDesvincularDispositivo() {
     return;
   }
 
+  detenerGrabadoresActivos();
   if (lectorQr?.estaActivo()) {
     await lectorQr.detener();
   }
@@ -2058,8 +2590,10 @@ async function manejarDesvincularDispositivo() {
   estadoApp.guardiaActivo = null;
   estadoApp.rondaActiva = null;
   estadoApp.marcajeEnEdicion = null;
-  estadoApp.fotoMarcaje = null;
-  estadoApp.fotoNovedad = null;
+  estadoApp.fotosMarcaje = [];
+  estadoApp.fotosNovedad = [];
+  limpiarAudioTemporal("marcaje", { eliminarBorrador: false });
+  limpiarAudioTemporal("novedad", { eliminarBorrador: false });
   estadoApp.gpsActual = null;
   estadoApp.instalacionSeleccionadaId = null;
   estadoApp.turnoSeleccionadoId = null;
@@ -2268,33 +2802,19 @@ function vincularEventosInterfaz() {
     }
   });
 
-  // Foto de evidencia en marcaje (compresión <canvas> 800px JPEG 0.7)
+  // Botón rápido S/N (Sin novedad)
+  el("btn-sin-novedad")?.addEventListener("click", () => {
+    manejarMarcarSinNovedad();
+  });
+
+  // Fotos múltiples de evidencia en marcaje (compresión <canvas> 800px JPEG 0.7)
   el("input-foto-marcaje")?.addEventListener("change", async (ev) => {
-    const archivo = ev.target.files?.[0];
-    if (!archivo) {
+    const archivos = ev.target.files;
+    if (!archivos || archivos.length === 0) {
       return;
     }
-    try {
-      const foto = await comprimirFotoEvidencia(archivo);
-      estadoApp.fotoMarcaje = foto;
-      const preview = el("preview-foto-marcaje");
-      if (preview) {
-        preview.src = foto.vista_previa_data_url;
-        preview.hidden = false;
-      }
-      const meta = el("meta-foto-marcaje");
-      if (meta) {
-        meta.textContent = `Foto comprimida: ${foto.ancho}×${foto.alto}px · ${foto.tamano_kb} KB (JPEG)`;
-      }
-      if (estadoApp.empresaId && estadoApp.marcajeEnEdicion?.uuid_cliente) {
-        await actualizarMarcajeLocal(estadoApp.empresaId, estadoApp.marcajeEnEdicion.uuid_cliente, {
-          evidencia_base64: foto.evidencia_base64,
-          evidencia_mime: foto.evidencia_mime,
-        });
-      }
-    } catch (error) {
-      mostrarNotificacion(error.message || "Error al procesar la foto.", "error");
-    }
+    await agregarArchivosFotos(archivos, "marcaje");
+    ev.target.value = "";
   });
 
   el("input-observacion-marcaje")?.addEventListener("input", (ev) => {
@@ -2304,7 +2824,12 @@ function vincularEventosInterfaz() {
     if (texto.length > 0 && !estadoApp.usuarioDesmarcoNovedadPunto) {
       if (checkNovedad) checkNovedad.checked = true;
       if (camposExtra) camposExtra.hidden = false;
-    } else if (texto.length === 0 && !estadoApp.usuarioDesmarcoNovedadPunto) {
+    } else if (
+      texto.length === 0 &&
+      estadoApp.fotosMarcaje.length < 2 &&
+      !estadoApp.audioMarcaje &&
+      !estadoApp.usuarioDesmarcoNovedadPunto
+    ) {
       if (checkNovedad) checkNovedad.checked = false;
       if (camposExtra) camposExtra.hidden = true;
     }
@@ -2325,28 +2850,19 @@ function vincularEventosInterfaz() {
     manejarTerminarRondaDesdePaso();
   });
 
-  // Foto de evidencia en novedad
+  // Fotos múltiples de evidencia en novedad
   el("input-foto-novedad")?.addEventListener("change", async (ev) => {
-    const archivo = ev.target.files?.[0];
-    if (!archivo) {
+    const archivos = ev.target.files;
+    if (!archivos || archivos.length === 0) {
       return;
     }
-    try {
-      const foto = await comprimirFotoEvidencia(archivo);
-      estadoApp.fotoNovedad = foto;
-      const preview = el("preview-foto-novedad");
-      if (preview) {
-        preview.src = foto.vista_previa_data_url;
-        preview.hidden = false;
-      }
-      const meta = el("meta-foto-novedad");
-      if (meta) {
-        meta.textContent = `Foto comprimida: ${foto.ancho}×${foto.alto}px · ${foto.tamano_kb} KB (JPEG)`;
-      }
-    } catch (error) {
-      mostrarNotificacion(error.message || "Error al procesar la fotografía.", "error");
-    }
+    await agregarArchivosFotos(archivos, "novedad");
+    ev.target.value = "";
   });
+
+  // Controles de grabación de audio (MediaRecorder) para marcaje y novedad
+  vincularControlesAudio("marcaje");
+  vincularControlesAudio("novedad");
 
   el("form-novedad")?.addEventListener("submit", manejarGuardarNovedad);
 }
