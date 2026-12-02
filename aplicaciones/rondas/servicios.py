@@ -23,9 +23,15 @@ from PIL import Image, UnidentifiedImageError
 from aplicaciones.comun.seguridad_qr import validar_codigo_qr_firmado
 from aplicaciones.contratos.servicios import validar_contrato_operativo
 from aplicaciones.cuentas.models import AuditoriaAccion, Empresa, Usuario
-from aplicaciones.cuentas.servicios import registrar_auditoria
-from aplicaciones.operaciones.models import Instalacion, PuntoControl, Turno
+from aplicaciones.cuentas.servicios import calcular_pin_hash, registrar_auditoria
+from aplicaciones.operaciones.models import (
+    DispositivoInstalacion,
+    Instalacion,
+    PuntoControl,
+    Turno,
+)
 from aplicaciones.rondas.contratos_api import (
+    ContratoInstalacionPrecarga,
     RespuestaPrecargaMovil,
     RespuestaSincronizarMovil,
     ResultadoItemSincronizado,
@@ -184,6 +190,148 @@ def _evaluar_geocerca_y_atraso(
     return RegistroRonda.EstadoValidacion.VALIDO
 
 
+def _serializar_instalacion_precarga(inst: Instalacion) -> ContratoInstalacionPrecarga:
+    """Serializa una instalación y sus puntos activos sin exponer firmas HMAC."""
+    puntos_activos: list[PuntoControl] = getattr(inst, "puntos_activos", [])
+    puntos = [
+        {
+            "id": str(pto.id),
+            "codigo_interno": pto.codigo_interno,
+            "nombre": pto.nombre,
+            "ubicacion_detalle": pto.ubicacion_detalle,
+            "orden_secuencial": pto.orden_secuencial,
+            "latitud": float(pto.latitud) if pto.latitud is not None else None,
+            "longitud": float(pto.longitud) if pto.longitud is not None else None,
+            "requiere_foto": pto.requiere_foto,
+            "hash_qr_esperado": pto.hash_qr_esperado,
+        }
+        for pto in puntos_activos
+    ]
+    return {
+        "id": str(inst.id),
+        "codigo": inst.codigo,
+        "nombre": inst.nombre,
+        "direccion": inst.direccion,
+        "latitud_referencia": (
+            float(inst.latitud_referencia) if inst.latitud_referencia is not None else None
+        ),
+        "longitud_referencia": (
+            float(inst.longitud_referencia) if inst.longitud_referencia is not None else None
+        ),
+        "radio_geocerca_metros": inst.radio_geocerca_metros,
+        "tolerancia_atraso_minutos": inst.tolerancia_atraso_minutos,
+        "frecuencia_ronda_minutos": inst.frecuencia_ronda_minutos,
+        "sin_rondas_desde": (
+            inst.sin_rondas_desde.isoformat() if inst.sin_rondas_desde else None
+        ),
+        "sin_rondas_hasta": (
+            inst.sin_rondas_hasta.isoformat() if inst.sin_rondas_hasta else None
+        ),
+        "puntos_control": puntos,
+    }
+
+
+def _guardia_autorizado_en_instalacion(guardia: Usuario, instalacion_id: uuid.UUID) -> bool:
+    """Verifica si un guardia activo tiene acceso a ``instalacion_id`` (sin restricción o asignado)."""
+    asignadas = [inst.id for inst in guardia.instalaciones_asignadas.all()]
+    if not asignadas:
+        return True
+    return instalacion_id in asignadas
+
+
+def construir_precarga_dispositivo(dispositivo: DispositivoInstalacion) -> RespuestaPrecargaMovil:
+    """Construye la precarga Offline-First en modo DISPOSITIVO con hashes PIN (sin secretos planos)."""
+    if (
+        not dispositivo.esta_vinculado
+        or not dispositivo.empresa.activa
+        or not dispositivo.instalacion.activa
+    ):
+        raise PermissionDenied("El dispositivo no se encuentra activo o vinculado.")
+
+    empresa = dispositivo.empresa
+    contrato = validar_contrato_operativo(empresa)
+
+    puntos_prefetch = Prefetch(
+        "puntos_control",
+        queryset=PuntoControl.objects.por_empresa(empresa)
+        .filter(activo=True)
+        .order_by("orden_secuencial", "nombre"),
+        to_attr="puntos_activos",
+    )
+    instalacion = (
+        Instalacion.objects.por_empresa(empresa)
+        .filter(id=dispositivo.instalacion_id, activa=True)
+        .prefetch_related(puntos_prefetch)
+        .first()
+    )
+    if instalacion is None:
+        raise PermissionDenied("La instalación asociada al dispositivo no se encuentra activa.")
+
+    instalacion_payload = _serializar_instalacion_precarga(instalacion)
+
+    guardias_qs = (
+        Usuario.objects.por_empresa(empresa)
+        .filter(rol=Usuario.Rol.GUARDIA, is_active=True)
+        .exclude(pin_ronda="")
+        .prefetch_related("instalaciones_asignadas")
+        .order_by("first_name", "last_name", "username")
+    )
+    guardias_payload = [
+        {
+            "id": str(g.id),
+            "nombre_completo": g.get_full_name().strip() or g.username,
+            "pin_hash": calcular_pin_hash(empresa.id, g.pin_ronda),
+        }
+        for g in guardias_qs
+        if len(g.pin_ronda) == 4 and _guardia_autorizado_en_instalacion(g, instalacion.id)
+    ]
+
+    turnos = list(
+        Turno.objects.por_empresa(empresa)
+        .filter(
+            instalacion=instalacion,
+            estado__in=[Turno.Estado.PROGRAMADO, Turno.Estado.EN_CURSO],
+        )
+        .order_by("inicio_programado")
+    )
+
+    return RespuestaPrecargaMovil(
+        version_esquema="2.0",
+        modo="DISPOSITIVO",
+        generado_en=timezone.now().isoformat(),
+        empresa={
+            "id": str(empresa.id),
+            "nombre": str(empresa),
+            "zona_horaria": empresa.zona_horaria,
+            "sal_pin": str(empresa.id).lower(),
+            "estado_contrato": contrato.estado,  # type: ignore[typeddict-item]
+            "permite_operacion": contrato.permite_operacion,
+        },
+        dispositivo={
+            "id": str(dispositivo.id),
+            "nombre_dispositivo": dispositivo.nombre_dispositivo,
+            "instalacion_id": str(instalacion.id),
+        },
+        instalacion=instalacion_payload,
+        guardia=None,
+        guardias=guardias_payload,
+        turnos_activos=[
+            {
+                "id": str(t.id),
+                "instalacion_id": str(t.instalacion_id),
+                "guardia_id": str(t.guardia_id),
+                "inicio_programado": t.inicio_programado.isoformat(),
+                "fin_programado": t.fin_programado.isoformat(),
+                "intervalo_ronda_minutos": t.intervalo_ronda_minutos,
+                "tolerancia_atraso_minutos": t.tolerancia_atraso_minutos,
+                "estado": t.estado,  # type: ignore[typeddict-item]
+            }
+            for t in turnos
+        ],
+        instalaciones=[instalacion_payload],
+    )
+
+
 def construir_precarga_movil(usuario: Usuario) -> RespuestaPrecargaMovil:
     """Construye el paquete de precarga Offline-First aislado por empresa y sin exponer firmas HMAC."""
     if not usuario.empresa_id:
@@ -230,58 +378,22 @@ def construir_precarga_movil(usuario: Usuario) -> RespuestaPrecargaMovil:
             .order_by("nombre")
         )
 
-    instalaciones_payload = []
-    for inst in instalaciones_qs:
-        puntos_activos: list[PuntoControl] = getattr(inst, "puntos_activos", [])
-        puntos = [
-            {
-                "id": str(pto.id),
-                "codigo_interno": pto.codigo_interno,
-                "nombre": pto.nombre,
-                "ubicacion_detalle": pto.ubicacion_detalle,
-                "orden_secuencial": pto.orden_secuencial,
-                "latitud": float(pto.latitud) if pto.latitud is not None else None,
-                "longitud": float(pto.longitud) if pto.longitud is not None else None,
-                "requiere_foto": pto.requiere_foto,
-                "hash_qr_esperado": pto.hash_qr_esperado,
-            }
-            for pto in puntos_activos
-        ]
-        instalaciones_payload.append(
-            {
-                "id": str(inst.id),
-                "codigo": inst.codigo,
-                "nombre": inst.nombre,
-                "direccion": inst.direccion,
-                "latitud_referencia": (
-                    float(inst.latitud_referencia) if inst.latitud_referencia is not None else None
-                ),
-                "longitud_referencia": (
-                    float(inst.longitud_referencia) if inst.longitud_referencia is not None else None
-                ),
-                "radio_geocerca_metros": inst.radio_geocerca_metros,
-                "tolerancia_atraso_minutos": inst.tolerancia_atraso_minutos,
-                "frecuencia_ronda_minutos": inst.frecuencia_ronda_minutos,
-                "sin_rondas_desde": (
-                    inst.sin_rondas_desde.isoformat() if inst.sin_rondas_desde else None
-                ),
-                "sin_rondas_hasta": (
-                    inst.sin_rondas_hasta.isoformat() if inst.sin_rondas_hasta else None
-                ),
-                "puntos_control": puntos,
-            }
-        )
+    instalaciones_payload = [_serializar_instalacion_precarga(inst) for inst in instalaciones_qs]
 
     return RespuestaPrecargaMovil(
-        version_esquema="1.1",
+        version_esquema="2.0",
+        modo="USUARIO",
         generado_en=timezone.now().isoformat(),
         empresa={
             "id": str(empresa.id),
             "nombre": str(empresa),
             "zona_horaria": empresa.zona_horaria,
+            "sal_pin": str(empresa.id).lower(),
             "estado_contrato": contrato.estado,  # type: ignore[typeddict-item]
             "permite_operacion": contrato.permite_operacion,
         },
+        dispositivo=None,
+        instalacion=instalaciones_payload[0] if len(instalaciones_payload) == 1 else None,
         guardia={
             "id": str(usuario.id),
             "usuario": usuario.username,
@@ -292,6 +404,7 @@ def construir_precarga_movil(usuario: Usuario) -> RespuestaPrecargaMovil:
             {
                 "id": str(t.id),
                 "instalacion_id": str(t.instalacion_id),
+                "guardia_id": str(t.guardia_id),
                 "inicio_programado": t.inicio_programado.isoformat(),
                 "fin_programado": t.fin_programado.isoformat(),
                 "intervalo_ronda_minutos": t.intervalo_ronda_minutos,
@@ -306,20 +419,73 @@ def construir_precarga_movil(usuario: Usuario) -> RespuestaPrecargaMovil:
 
 def sincronizar_lote_movil(
     *,
-    usuario: Usuario,
+    usuario: Usuario | None = None,
+    dispositivo: DispositivoInstalacion | None = None,
     datos_validados: dict[str, Any],
     direccion_ip: str | None = None,
     agente_usuario: str = "",
 ) -> RespuestaSincronizarMovil:
-    """Procesa en lote marcajes QR y novedades offline con savepoint por ítem e idempotencia."""
-    if not usuario.empresa_id:
-        raise PermissionDenied("El usuario autenticado no pertenece a ninguna empresa.")
+    """Procesa en lote rondas, marcajes QR y novedades offline con savepoint por ítem e idempotencia.
 
-    empresa = usuario.empresa
+    Soporta:
+        - Modo ``DISPOSITIVO`` (``dispositivo`` autenticado por token): valida por cada ítem
+          que ``instalacion_id == dispositivo.instalacion_id`` y que ``guardia_id`` (del ítem o
+          fallback en raíz) corresponda a un ``GUARDIA`` activo de la empresa autorizado para esa
+          instalación.
+        - Modo ``USUARIO`` (retrocompatible): ignora ``guardia_id`` del cliente y usa ``usuario``.
+    """
+    modo_dispositivo = dispositivo is not None
+    if modo_dispositivo:
+        assert dispositivo is not None
+        if (
+            not dispositivo.esta_vinculado
+            or not dispositivo.empresa.activa
+            or not dispositivo.instalacion.activa
+        ):
+            raise PermissionDenied("El dispositivo no se encuentra activo o vinculado.")
+        empresa = dispositivo.empresa
+        instalacion_dispositivo_id: uuid.UUID | None = dispositivo.instalacion_id
+    else:
+        if usuario is None or not usuario.empresa_id:
+            raise PermissionDenied("El usuario autenticado no pertenece a ninguna empresa.")
+        empresa = usuario.empresa
+        instalacion_dispositivo_id = None
+
     validar_contrato_operativo(empresa)
 
+    guardia_raiz_id: uuid.UUID | None = datos_validados.get("guardia_id")
+    cache_guardias: dict[uuid.UUID, Usuario | None] = {}
+
+    def _resolver_guardia_item(item_guardia_id: uuid.UUID | None) -> tuple[Usuario | None, str | None]:
+        if not modo_dispositivo:
+            return usuario, None
+        gid = item_guardia_id or guardia_raiz_id
+        if gid is None:
+            return None, "Debes indicar un guardia_id válido para sincronizar en modo dispositivo."
+        if gid not in cache_guardias:
+            candidato = (
+                Usuario.objects.por_empresa(empresa)
+                .filter(id=gid, rol=Usuario.Rol.GUARDIA, is_active=True)
+                .prefetch_related("instalaciones_asignadas")
+                .first()
+            )
+            if (
+                candidato is not None
+                and instalacion_dispositivo_id is not None
+                and _guardia_autorizado_en_instalacion(candidato, instalacion_dispositivo_id)
+            ):
+                cache_guardias[gid] = candidato
+            else:
+                cache_guardias[gid] = None
+        resuelto = cache_guardias[gid]
+        if resuelto is None:
+            return None, "Guardia no autorizado, inactivo o sin acceso a la instalación del dispositivo."
+        return resuelto, None
+
     ahora_servidor = timezone.now()
-    dispositivo_id: str = datos_validados.get("dispositivo_id", "")
+    dispositivo_id: str = (
+        str(dispositivo.id) if dispositivo is not None else datos_validados.get("dispositivo_id", "")
+    )
     resultados_rondas: list[ResultadoItemSincronizado] = []
     resultados_marcajes: list[ResultadoItemSincronizado] = []
     resultados_novedades: list[ResultadoItemSincronizado] = []
@@ -349,6 +515,36 @@ def sincronizar_lote_movil(
     # 1. Procesar ejecuciones de ronda (inicio, estado, duración y cierre)
     for ronda_item in datos_validados.get("rondas", []):
         uuid_ronda: uuid.UUID = ronda_item["uuid_cliente"]
+        if (
+            instalacion_dispositivo_id is not None
+            and ronda_item["instalacion_id"] != instalacion_dispositivo_id
+        ):
+            resumen["rondas_rechazadas"] += 1
+            resultados_rondas.append(
+                {
+                    "uuid_cliente": str(uuid_ronda),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": "Instalación no autorizada para este dispositivo.",
+                }
+            )
+            continue
+
+        guardia_ronda, motivo_guardia = _resolver_guardia_item(ronda_item.get("guardia_id"))
+        if guardia_ronda is None:
+            resumen["rondas_rechazadas"] += 1
+            resultados_rondas.append(
+                {
+                    "uuid_cliente": str(uuid_ronda),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": motivo_guardia or "Guardia no autorizado.",
+                }
+            )
+            continue
+
         instalacion_ronda = (
             Instalacion.objects.por_empresa(empresa)
             .filter(id=ronda_item["instalacion_id"], activa=True)
@@ -362,7 +558,7 @@ def sincronizar_lote_movil(
                     id=ronda_item["turno_id"],
                     instalacion_id=ronda_item["instalacion_id"],
                     instalacion__activa=True,
-                    guardia=usuario,
+                    guardia=guardia_ronda,
                     estado__in=estados_turno_vigente,
                 )
                 .first()
@@ -411,7 +607,7 @@ def sincronizar_lote_movil(
             .first()
         )
         if existente_ronda is not None:
-            if existente_ronda.guardia_id != usuario.id:
+            if existente_ronda.guardia_id != guardia_ronda.id:
                 resumen["rondas_rechazadas"] += 1
                 resultados_rondas.append(
                     {
@@ -472,6 +668,8 @@ def sincronizar_lote_movil(
                     )
                 if ronda_item.get("observacion_cierre"):
                     existente_ronda.observacion_cierre = ronda_item["observacion_cierre"]
+                if dispositivo is not None and existente_ronda.dispositivo_id is None:
+                    existente_ronda.dispositivo = dispositivo
                 existente_ronda.sincronizado_en_servidor = ahora_servidor
                 existente_ronda.save(
                     update_fields=[
@@ -480,6 +678,7 @@ def sincronizar_lote_movil(
                         "duracion_segundos",
                         "puntos_marcados",
                         "observacion_cierre",
+                        "dispositivo",
                         "sincronizado_en_servidor",
                         "actualizado_en",
                     ]
@@ -505,7 +704,8 @@ def sincronizar_lote_movil(
                     uuid_cliente=uuid_ronda,
                     instalacion=instalacion_ronda,
                     turno=turno_ronda,
-                    guardia=usuario,
+                    guardia=guardia_ronda,
+                    dispositivo=dispositivo,
                     estado=ronda_item.get("estado", EjecucionRonda.Estado.EN_CURSO),
                     iniciada_en_dispositivo=iniciada,
                     finalizada_en_dispositivo=finalizada,
@@ -518,7 +718,7 @@ def sincronizar_lote_movil(
         except IntegrityError:
             duplicada_ronda = (
                 EjecucionRonda.objects.por_empresa(empresa)
-                .filter(uuid_cliente=uuid_ronda, guardia=usuario)
+                .filter(uuid_cliente=uuid_ronda, guardia=guardia_ronda)
                 .first()
             )
             if duplicada_ronda is not None:
@@ -551,13 +751,43 @@ def sincronizar_lote_movil(
 
     for item in datos_validados.get("marcajes", []):
         uuid_cli: uuid.UUID = item["uuid_cliente"]
+        if (
+            instalacion_dispositivo_id is not None
+            and item["instalacion_id"] != instalacion_dispositivo_id
+        ):
+            resumen["marcajes_rechazados"] += 1
+            resultados_marcajes.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": "Instalación no autorizada para este dispositivo.",
+                }
+            )
+            continue
+
+        guardia_item, motivo_guardia = _resolver_guardia_item(item.get("guardia_id"))
+        if guardia_item is None:
+            resumen["marcajes_rechazados"] += 1
+            resultados_marcajes.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": motivo_guardia or "Guardia no autorizado.",
+                }
+            )
+            continue
+
         existente = (
             RegistroRonda.objects.por_empresa(empresa)
             .filter(uuid_cliente=uuid_cli)
             .first()
         )
         if existente is not None:
-            if existente.guardia_id != usuario.id:
+            if existente.guardia_id != guardia_item.id:
                 resumen["marcajes_rechazados"] += 1
                 resultados_marcajes.append(
                     {
@@ -593,7 +823,7 @@ def sincronizar_lote_movil(
                     id=turno_id_item,
                     instalacion_id=item["instalacion_id"],
                     instalacion__activa=True,
-                    guardia=usuario,
+                    guardia=guardia_item,
                     estado__in=estados_turno_vigente,
                 )
                 .first()
@@ -616,7 +846,7 @@ def sincronizar_lote_movil(
                 entidad="RegistroRonda",
                 entidad_id=str(uuid_cli),
                 empresa=empresa,
-                usuario=usuario,
+                usuario=guardia_item,
                 resultado=AuditoriaAccion.Resultado.DENEGADO,
                 direccion_ip=direccion_ip,
                 agente_usuario=agente_usuario,
@@ -670,7 +900,7 @@ def sincronizar_lote_movil(
             continue
 
         _auditar_anomalia_temporal(
-            usuario=usuario,
+            usuario=guardia_item,
             entidad="RegistroRonda",
             uuid_cliente=uuid_cli,
             registrado_en_dispositivo=item["registrado_en_dispositivo"],
@@ -704,7 +934,7 @@ def sincronizar_lote_movil(
                 entidad="RegistroRonda",
                 entidad_id=str(uuid_cli),
                 empresa=empresa,
-                usuario=usuario,
+                usuario=guardia_item,
                 resultado=AuditoriaAccion.Resultado.DENEGADO,
                 direccion_ip=direccion_ip,
                 agente_usuario=agente_usuario,
@@ -722,7 +952,7 @@ def sincronizar_lote_movil(
             if (
                 candidata_ejr is not None
                 and candidata_ejr.instalacion_id == punto.instalacion_id
-                and candidata_ejr.guardia_id == usuario.id
+                and candidata_ejr.guardia_id == guardia_item.id
             ):
                 ejecucion_asociada = candidata_ejr
             else:
@@ -731,7 +961,7 @@ def sincronizar_lote_movil(
                     .filter(
                         uuid_cliente=item["ejecucion_ronda_uuid_cliente"],
                         instalacion_id=punto.instalacion_id,
-                        guardia=usuario,
+                        guardia=guardia_item,
                     )
                     .first()
                 )
@@ -766,7 +996,7 @@ def sincronizar_lote_movil(
                     turno=turno,
                     instalacion=punto.instalacion,
                     punto_control=punto,
-                    guardia=usuario,
+                    guardia=guardia_item,
                     qr_escaneado=item["qr_escaneado"],
                     latitud=item.get("latitud"),
                     longitud=item.get("longitud"),
@@ -794,7 +1024,7 @@ def sincronizar_lote_movil(
         except IntegrityError:
             duplicado = (
                 RegistroRonda.objects.por_empresa(empresa)
-                .filter(uuid_cliente=uuid_cli, guardia=usuario)
+                .filter(uuid_cliente=uuid_cli, guardia=guardia_item)
                 .first()
             )
             if duplicado is not None:
@@ -836,13 +1066,43 @@ def sincronizar_lote_movil(
 
     for nov in datos_validados.get("novedades", []):
         uuid_cli = nov["uuid_cliente"]
+        if (
+            instalacion_dispositivo_id is not None
+            and nov["instalacion_id"] != instalacion_dispositivo_id
+        ):
+            resumen["novedades_rechazadas"] += 1
+            resultados_novedades.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": "Instalación no autorizada para este dispositivo.",
+                }
+            )
+            continue
+
+        guardia_nov, motivo_guardia = _resolver_guardia_item(nov.get("guardia_id"))
+        if guardia_nov is None:
+            resumen["novedades_rechazadas"] += 1
+            resultados_novedades.append(
+                {
+                    "uuid_cliente": str(uuid_cli),
+                    "estado": "RECHAZADO",
+                    "id_servidor": None,
+                    "estado_validacion": None,
+                    "motivo_rechazo": motivo_guardia or "Guardia no autorizado.",
+                }
+            )
+            continue
+
         existente_nov = (
             NovedadRonda.objects.por_empresa(empresa)
             .filter(uuid_cliente=uuid_cli)
             .first()
         )
         if existente_nov is not None:
-            if existente_nov.guardia_id != usuario.id:
+            if existente_nov.guardia_id != guardia_nov.id:
                 resumen["novedades_rechazadas"] += 1
                 resultados_novedades.append(
                     {
@@ -877,7 +1137,7 @@ def sincronizar_lote_movil(
                     id=turno_id_nov,
                     instalacion_id=nov["instalacion_id"],
                     instalacion__activa=True,
-                    guardia=usuario,
+                    guardia=guardia_nov,
                     estado__in=estados_turno_vigente,
                 )
                 .first()
@@ -894,7 +1154,7 @@ def sincronizar_lote_movil(
                 entidad="NovedadRonda",
                 entidad_id=str(uuid_cli),
                 empresa=empresa,
-                usuario=usuario,
+                usuario=guardia_nov,
                 resultado=AuditoriaAccion.Resultado.DENEGADO,
                 direccion_ip=direccion_ip,
                 agente_usuario=agente_usuario,
@@ -935,7 +1195,7 @@ def sincronizar_lote_movil(
                 continue
 
         _auditar_anomalia_temporal(
-            usuario=usuario,
+            usuario=guardia_nov,
             entidad="NovedadRonda",
             uuid_cliente=uuid_cli,
             registrado_en_dispositivo=nov["registrado_en_dispositivo"],
@@ -954,14 +1214,14 @@ def sincronizar_lote_movil(
                 candidato is not None
                 and candidato.turno_id == turno_esperado_id
                 and candidato.instalacion_id == instalacion.id
-                and candidato.guardia_id == usuario.id
+                and candidato.guardia_id == guardia_nov.id
             ):
                 registro_asociado = candidato
             else:
                 filtro_registro: dict[str, Any] = {
                     "uuid_cliente": nov["registro_ronda_uuid_cliente"],
                     "instalacion": instalacion,
-                    "guardia": usuario,
+                    "guardia": guardia_nov,
                 }
                 if turno is not None:
                     filtro_registro["turno"] = turno
@@ -980,7 +1240,7 @@ def sincronizar_lote_movil(
             if (
                 candidata_nov_ejr is not None
                 and candidata_nov_ejr.instalacion_id == instalacion.id
-                and candidata_nov_ejr.guardia_id == usuario.id
+                and candidata_nov_ejr.guardia_id == guardia_nov.id
             ):
                 ejecucion_nov = candidata_nov_ejr
             else:
@@ -989,7 +1249,7 @@ def sincronizar_lote_movil(
                     .filter(
                         uuid_cliente=nov["ejecucion_ronda_uuid_cliente"],
                         instalacion=instalacion,
-                        guardia=usuario,
+                        guardia=guardia_nov,
                     )
                     .first()
                 )
@@ -1005,7 +1265,7 @@ def sincronizar_lote_movil(
                     turno=turno,
                     instalacion=instalacion,
                     registro_ronda=registro_asociado,
-                    guardia=usuario,
+                    guardia=guardia_nov,
                     categoria=nov.get("categoria", "GENERAL"),
                     severidad=nov.get("severidad", NovedadRonda.Severidad.MEDIA),
                     titulo=nov["titulo"],
@@ -1026,7 +1286,7 @@ def sincronizar_lote_movil(
         except IntegrityError:
             duplicada = (
                 NovedadRonda.objects.por_empresa(empresa)
-                .filter(uuid_cliente=uuid_cli, guardia=usuario)
+                .filter(uuid_cliente=uuid_cli, guardia=guardia_nov)
                 .first()
             )
             if duplicada is not None:
@@ -1142,7 +1402,8 @@ def _recalcular_metricas_ejecucion_ronda(empresa: Empresa, ronda_id: uuid.UUID) 
 
 def procesar_lote_rondas(
     *,
-    usuario: Usuario,
+    usuario: Usuario | None = None,
+    dispositivo: DispositivoInstalacion | None = None,
     datos_validados: dict[str, Any],
     direccion_ip: str | None = None,
     agente_usuario: str = "",
@@ -1150,6 +1411,7 @@ def procesar_lote_rondas(
     """Alias oficial de dominio que delega en ``sincronizar_lote_movil`` con transacción por ítem."""
     return sincronizar_lote_movil(
         usuario=usuario,
+        dispositivo=dispositivo,
         datos_validados=datos_validados,
         direccion_ip=direccion_ip,
         agente_usuario=agente_usuario,

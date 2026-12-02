@@ -8,23 +8,38 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseForbidden
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
+from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from aplicaciones.contratos.servicios import RequiereContratoActivoMixin
 from aplicaciones.cuentas.models import Empresa, Usuario
 from aplicaciones.operaciones.models import Instalacion
-from aplicaciones.rondas.permisos import EsPersonalMovilAutorizado, ROLES_MOVILES_PERMITIDOS
-from aplicaciones.rondas.serializadores import PeticionSincronizarMovilSerializador
+from aplicaciones.operaciones.servicios import (
+    vincular_dispositivo_directo_empresa,
+    vincular_dispositivo_por_codigo,
+)
+from aplicaciones.rondas.autenticacion import AutenticacionDispositivoInstalacion
+from aplicaciones.rondas.permisos import (
+    EsDispositivoOPersonalMovilAutorizado,
+    ROLES_MOVILES_PERMITIDOS,
+)
+from aplicaciones.rondas.serializadores import (
+    PeticionSincronizarMovilSerializador,
+    PeticionVincularDispositivoSerializador,
+)
 from aplicaciones.rondas.servicios import (
+    construir_precarga_dispositivo,
     construir_precarga_movil,
     eliminar_ejecucion_ronda_empresa,
     eliminar_registro_ronda_empresa,
@@ -120,14 +135,118 @@ def _resolver_contexto_supervision(
 # =============================================================================
 # 1. API REST v1 — PWA Móvil Offline-First
 # =============================================================================
-class PrecargaMovilVista(RequiereContratoActivoMixin, APIView):
-    """``GET /api/v1/movil/precarga/`` — Descarga turnos, instalaciones y hashes QR."""
+class ThrottleVinculacionDispositivo(SimpleRateThrottle):
+    """Límite estricto por IP para el canje público de códigos de vinculación."""
 
-    permission_classes = [IsAuthenticated, EsPersonalMovilAutorizado]
+    scope = "vinculacion_dispositivo"
+
+    def get_rate(self) -> str:
+        return "10/minute"
+
+    def get_cache_key(self, request: Request, view: APIView) -> str | None:
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
+class VincularDispositivoMovilVista(APIView):
+    """``POST /api/v1/movil/dispositivo/vincular/`` — Vincula un dispositivo a una instalación.
+
+    Soporta dos modos:
+        1. Canje público por ``codigo_vinculacion`` de un solo uso (con throttle estricto).
+        2. Vinculación directa autenticada por Supervisor/Admin enviando ``instalacion_id``.
+    """
+
+    authentication_classes = [JWTAuthentication, SessionAuthentication]
+    permission_classes = [AllowAny]
+    throttle_classes = [ThrottleVinculacionDispositivo]
+
+    def post(self, request: Request) -> Response:
+        serializador = PeticionVincularDispositivoSerializador(data=request.data)
+        serializador.is_valid(raise_exception=True)
+        datos = serializador.validated_data
+        ip_cliente = _extraer_ip_cliente(request)
+        agente = request.META.get("HTTP_USER_AGENT", "")
+
+        try:
+            if datos.get("codigo_vinculacion"):
+                dispositivo, token_dispositivo = vincular_dispositivo_por_codigo(
+                    codigo_vinculacion=datos["codigo_vinculacion"],
+                    nombre_dispositivo=datos.get("nombre_dispositivo", ""),
+                    direccion_ip=ip_cliente,
+                    agente_usuario=agente,
+                )
+            else:
+                usuario = request.user
+                if not usuario or not usuario.is_authenticated:
+                    return Response(
+                        {"detail": "Se requiere autenticación de supervisor o un código de vinculación."},
+                        status=status.HTTP_401_UNAUTHORIZED,
+                    )
+                empresa = getattr(usuario, "empresa", None)
+                if empresa is None or not empresa.activa:
+                    return Response(
+                        {"detail": "El usuario autenticado no pertenece a una empresa activa."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+                dispositivo, token_dispositivo = vincular_dispositivo_directo_empresa(
+                    empresa,
+                    instalacion_id=datos["instalacion_id"],
+                    nombre_dispositivo=datos.get("nombre_dispositivo", ""),
+                    actor=usuario,  # type: ignore[arg-type]
+                    direccion_ip=ip_cliente,
+                    agente_usuario=agente,
+                )
+        except ValidationError as exc:
+            return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+
+        return Response(
+            {
+                "dispositivo": {
+                    "id": str(dispositivo.id),
+                    "nombre_dispositivo": dispositivo.nombre_dispositivo,
+                    "vinculado_en": (
+                        dispositivo.vinculado_en.isoformat() if dispositivo.vinculado_en else ""
+                    ),
+                },
+                "token_dispositivo": token_dispositivo,
+                "empresa": {
+                    "id": str(dispositivo.empresa.id),
+                    "nombre": str(dispositivo.empresa),
+                    "zona_horaria": dispositivo.empresa.zona_horaria,
+                    "sal_pin": str(dispositivo.empresa.id).lower(),
+                },
+                "instalacion": {
+                    "id": str(dispositivo.instalacion.id),
+                    "codigo": dispositivo.instalacion.codigo,
+                    "nombre": dispositivo.instalacion.nombre,
+                    "direccion": dispositivo.instalacion.direccion,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PrecargaMovilVista(RequiereContratoActivoMixin, APIView):
+    """``GET /api/v1/movil/precarga/`` — Descarga instalación, puntos QR y hashes PIN/QR."""
+
+    authentication_classes = [
+        AutenticacionDispositivoInstalacion,
+        JWTAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [IsAuthenticated, EsDispositivoOPersonalMovilAutorizado]
 
     def get(self, request: Request) -> Response:
+        dispositivo = getattr(request, "dispositivo_instalacion", None)
         try:
-            datos = construir_precarga_movil(request.user)  # type: ignore[arg-type]
+            if dispositivo is not None:
+                datos = construir_precarga_dispositivo(dispositivo)
+            else:
+                datos = construir_precarga_movil(request.user)  # type: ignore[arg-type]
         except PermissionDenied as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
         return Response(datos, status=status.HTTP_200_OK)
@@ -136,18 +255,32 @@ class PrecargaMovilVista(RequiereContratoActivoMixin, APIView):
 class SincronizarMovilVista(RequiereContratoActivoMixin, APIView):
     """``POST /api/v1/movil/sincronizar/`` — Ingesta idempotente en lote desde la PWA."""
 
-    permission_classes = [IsAuthenticated, EsPersonalMovilAutorizado]
+    authentication_classes = [
+        AutenticacionDispositivoInstalacion,
+        JWTAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [IsAuthenticated, EsDispositivoOPersonalMovilAutorizado]
 
     def post(self, request: Request) -> Response:
         serializador = PeticionSincronizarMovilSerializador(data=request.data)
         serializador.is_valid(raise_exception=True)
+        dispositivo = getattr(request, "dispositivo_instalacion", None)
         try:
-            resultado = procesar_lote_rondas(
-                usuario=request.user,  # type: ignore[arg-type]
-                datos_validados=serializador.validated_data,
-                direccion_ip=_extraer_ip_cliente(request),
-                agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
-            )
+            if dispositivo is not None:
+                resultado = procesar_lote_rondas(
+                    dispositivo=dispositivo,
+                    datos_validados=serializador.validated_data,
+                    direccion_ip=_extraer_ip_cliente(request),
+                    agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+                )
+            else:
+                resultado = procesar_lote_rondas(
+                    usuario=request.user,  # type: ignore[arg-type]
+                    datos_validados=serializador.validated_data,
+                    direccion_ip=_extraer_ip_cliente(request),
+                    agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+                )
         except PermissionDenied as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
         return Response(resultado, status=status.HTTP_200_OK)
@@ -369,18 +502,30 @@ def reporte_empresa_vista(request: HttpRequest) -> HttpResponse:
 # =============================================================================
 # 3. PWA Guardia Offline-First (/pwa/, /pwa/manifest.json, /pwa/sw.js)
 # =============================================================================
-@login_required(login_url="/pwa/ingresar/")
 @require_GET
 @ensure_csrf_cookie
 def pwa_ronda_vista(request: HttpRequest) -> HttpResponse:
-    """``GET /pwa/`` — Interfaz móvil Offline-First para guardias en terreno."""
-    empresa = _exigir_empresa_y_rol(request, ROLES_MOVILES_PERMITIDOS)
+    """``GET /pwa/`` — Shell móvil Offline-First (soporta modo dispositivo sin sesión Django)."""
+    usuario = request.user
+    empresa: Empresa | None = None
+    guardia: Usuario | None = None
+    if (
+        usuario.is_authenticated
+        and usuario.is_active
+        and getattr(usuario, "empresa_id", None)
+        and getattr(usuario, "empresa", None) is not None
+        and usuario.empresa.activa
+        and getattr(usuario, "rol", None) in ROLES_MOVILES_PERMITIDOS
+    ):
+        empresa = usuario.empresa
+        guardia = usuario  # type: ignore[assignment]
+
     return render(
         request,
         "pwa/ronda.html",
         {
             "empresa": empresa,
-            "guardia": request.user,
+            "guardia": guardia,
         },
     )
 

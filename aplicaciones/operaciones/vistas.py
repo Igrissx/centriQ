@@ -24,6 +24,7 @@ from aplicaciones.contratos.servicios import requiere_contrato_activo
 from aplicaciones.cuentas.models import Empresa, Usuario
 from aplicaciones.operaciones.models import Turno
 from aplicaciones.operaciones.servicios import (
+    crear_dispositivo_instalacion_empresa,
     crear_instalacion_empresa,
     crear_personal_empresa,
     crear_punto_control_empresa,
@@ -35,6 +36,7 @@ from aplicaciones.operaciones.servicios import (
     editar_turno_empresa,
     generar_qr_data_uri,
     generar_token_qr,
+    listar_dispositivos_empresa,
     listar_guardias_activos_empresa,
     listar_instalaciones_empresa,
     listar_personal_empresa,
@@ -43,6 +45,7 @@ from aplicaciones.operaciones.servicios import (
     obtener_instalaciones_activas,
     obtener_puntos_para_etiquetas_qr,
     obtener_resumen_gestion_empresa,
+    revocar_dispositivo_instalacion_empresa,
 )
 
 ROLES_PANEL_OPERACIONES = {
@@ -185,6 +188,7 @@ def gestion_empresa_vista(request: HttpRequest) -> HttpResponse:
             "personal": listar_personal_empresa(empresa),
             "guardias": listar_guardias_activos_empresa(empresa),
             "turnos": listar_turnos_empresa(empresa),
+            "dispositivos": listar_dispositivos_empresa(empresa),
         },
     )
 
@@ -460,7 +464,7 @@ def editar_punto_control_vista(
 # =============================================================================
 # Personal — Guardias y Supervisores (HTMX POST)
 # =============================================================================
-@sensitive_post_parameters("password", "nueva_password")
+@sensitive_post_parameters("password", "nueva_password", "pin_ronda")
 @login_required
 @require_POST
 @requiere_contrato_activo
@@ -481,6 +485,7 @@ def crear_personal_vista(request: HttpRequest) -> HttpResponse:
             first_name=request.POST.get("first_name", ""),
             last_name=request.POST.get("last_name", ""),
             rut_documento=request.POST.get("rut_documento", ""),
+            pin_ronda=request.POST.get("pin_ronda", ""),
             telefono=request.POST.get("telefono", ""),
             email=request.POST.get("email", ""),
             instalaciones_ids=instalaciones_ids,
@@ -505,7 +510,7 @@ def crear_personal_vista(request: HttpRequest) -> HttpResponse:
     return _adjuntar_toast_htmx(respuesta, titulo="Integrante del equipo creado")
 
 
-@sensitive_post_parameters("password", "nueva_password")
+@sensitive_post_parameters("password", "nueva_password", "pin_ronda")
 @login_required
 @require_POST
 @requiere_contrato_activo
@@ -528,6 +533,11 @@ def editar_personal_vista(
             last_name=request.POST.get("last_name", ""),
             rol=request.POST.get("rol", Usuario.Rol.GUARDIA),
             rut_documento=request.POST.get("rut_documento", ""),
+            pin_ronda=(
+                request.POST.get("pin_ronda", "")
+                if "pin_ronda" in request.POST
+                else None
+            ),
             telefono=request.POST.get("telefono", ""),
             email=request.POST.get("email", ""),
             is_active=_parsear_booleano_post(request.POST.get("is_active")),
@@ -653,3 +663,115 @@ def editar_turno_vista(
         },
     )
     return _adjuntar_toast_htmx(respuesta, titulo="Turno actualizado")
+
+
+# =============================================================================
+# Dispositivos por Instalación (HTMX GET / POST)
+# =============================================================================
+@login_required
+@require_GET
+def listar_dispositivos_vista(request: HttpRequest) -> HttpResponse:
+    """``GET /panel/gestion/dispositivos/`` — Lista dispositivos filtrables por instalación."""
+    empresa = _exigir_empresa_operaciones(request)
+    filtro_instalacion = request.GET.get("instalacion", "").strip()
+    return render(
+        request,
+        "panel/parciales/tabla_dispositivos.html",
+        {
+            "dispositivos": listar_dispositivos_empresa(
+                empresa, instalacion_id=filtro_instalacion or None
+            ),
+            "instalaciones": listar_instalaciones_empresa(empresa),
+            "filtro_instalacion": filtro_instalacion,
+        },
+    )
+
+
+@login_required
+@require_POST
+@requiere_contrato_activo
+def crear_dispositivo_vista(request: HttpRequest) -> HttpResponse:
+    """``POST /panel/gestion/dispositivos/crear/`` — Genera código/enlace de vinculación (24h)."""
+    empresa = _exigir_empresa_operaciones(request)
+    try:
+        instalacion_uuid = uuid.UUID(request.POST.get("instalacion_id", "").strip())
+    except ValueError:
+        return _respuesta_error_htmx("Debes seleccionar una instalación válida.")
+
+    try:
+        dispositivo, codigo_legible = crear_dispositivo_instalacion_empresa(
+            empresa,
+            instalacion_id=instalacion_uuid,
+            nombre_dispositivo=request.POST.get("nombre_dispositivo", ""),
+            actor=request.user,  # type: ignore[arg-type]
+            direccion_ip=_extraer_ip_cliente(request),
+            agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+        )
+    except ValidationError as exc:
+        return _respuesta_error_htmx(exc.messages[0])
+    except PermissionDenied as exc:
+        return _respuesta_error_htmx(str(exc), prohibido=True)
+
+    enlace_vinculacion = request.build_absolute_uri(f"/pwa/?vincular={codigo_legible}")
+    respuesta = render(
+        request,
+        "panel/parciales/tabla_dispositivos.html",
+        {
+            "dispositivos": listar_dispositivos_empresa(empresa),
+            "instalaciones": listar_instalaciones_empresa(empresa),
+        },
+    )
+    respuesta["HX-Trigger"] = json.dumps(
+        {
+            "centriq:dispositivo_vinculacion": {
+                "dispositivo_id": str(dispositivo.id),
+                "codigo_vinculacion": codigo_legible,
+                "enlace_vinculacion": enlace_vinculacion,
+                "expira_en": (
+                    dispositivo.codigo_vinculacion_expira_en.isoformat()
+                    if dispositivo.codigo_vinculacion_expira_en
+                    else ""
+                ),
+                "instalacion_nombre": dispositivo.instalacion.nombre,
+                "nombre_dispositivo": dispositivo.nombre_dispositivo,
+            },
+            "centriq:toast": {
+                "icono": "success",
+                "titulo": "Código de vinculación generado (vigencia 24h)",
+            },
+        },
+        ensure_ascii=False,
+    )
+    return respuesta
+
+
+@login_required
+@require_POST
+def revocar_dispositivo_vista(
+    request: HttpRequest,
+    dispositivo_id: uuid.UUID,
+) -> HttpResponse:
+    """``POST /panel/gestion/dispositivos/<uuid:dispositivo_id>/revocar/``"""
+    empresa = _exigir_empresa_operaciones(request)
+    try:
+        revocar_dispositivo_instalacion_empresa(
+            empresa,
+            dispositivo_id=dispositivo_id,
+            actor=request.user,  # type: ignore[arg-type]
+            direccion_ip=_extraer_ip_cliente(request),
+            agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+        )
+    except ValidationError as exc:
+        return _respuesta_error_htmx(exc.messages[0])
+    except PermissionDenied as exc:
+        return _respuesta_error_htmx(str(exc), prohibido=True)
+
+    respuesta = render(
+        request,
+        "panel/parciales/tabla_dispositivos.html",
+        {
+            "dispositivos": listar_dispositivos_empresa(empresa),
+            "instalaciones": listar_instalaciones_empresa(empresa),
+        },
+    )
+    return _adjuntar_toast_htmx(respuesta, titulo="Dispositivo revocado")

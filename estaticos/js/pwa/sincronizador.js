@@ -1,9 +1,10 @@
 /**
- * Módulo de sincronización Offline-First de CentriQ Guardia.
+ * Módulo de sincronización Offline-First de CentriQ Guardia (Contrato v2.0).
  *
- * Respeta estrictamente el contrato JSON de `aplicaciones/rondas/contratos_api.py`:
- * - GET  /api/v1/movil/precarga/
- * - POST /api/v1/movil/sincronizar/
+ * Respeta estrictamente `aplicaciones/rondas/contratos_api.py`:
+ * - POST /api/v1/movil/dispositivo/vincular/
+ * - GET  /api/v1/movil/precarga/          (cabecera X-Dispositivo-Token)
+ * - POST /api/v1/movil/sincronizar/       (cabecera X-Dispositivo-Token)
  */
 
 import {
@@ -13,10 +14,12 @@ import {
   marcarPendienteRechazado,
   obtenerOGenerarDispositivoId,
   obtenerPrecarga,
-} from "./base_datos_local.js?v=9";
+} from "./base_datos_local.js?v=10";
 
+export const URL_VINCULAR_DISPOSITIVO = "/api/v1/movil/dispositivo/vincular/";
 export const URL_PRECARGA = "/api/v1/movil/precarga/";
 export const URL_SINCRONIZAR = "/api/v1/movil/sincronizar/";
+export const CABECERA_TOKEN_DISPOSITIVO = "X-Dispositivo-Token";
 
 let sincronizacionEnCurso = false;
 
@@ -40,11 +43,13 @@ function leerCookie(nombre) {
 }
 
 /**
- * Construye los encabezados HTTP compatibles con JWTAuthentication y SessionAuthentication.
- * @param {boolean} incluirJson
+ * Construye los encabezados HTTP usando `X-Dispositivo-Token` (modo dispositivo)
+ * o manteniendo retrocompatibilidad con JWT / SessionAuthentication.
+ * @param {boolean} [incluirJson]
+ * @param {string | null} [tokenDispositivo]
  * @returns {Record<string, string>}
  */
-function construirEncabezados(incluirJson = false) {
+function construirEncabezados(incluirJson = false, tokenDispositivo = null) {
   const encabezados = {
     Accept: "application/json",
   };
@@ -52,15 +57,20 @@ function construirEncabezados(incluirJson = false) {
     encabezados["Content-Type"] = "application/json";
   }
 
-  try {
-    const tokenJwt =
-      sessionStorage.getItem("centriq_access_token") ||
-      localStorage.getItem("centriq_access_token");
-    if (tokenJwt) {
-      encabezados.Authorization = `Bearer ${tokenJwt}`;
+  const tokenLimpio = String(tokenDispositivo || "").trim();
+  if (tokenLimpio) {
+    encabezados[CABECERA_TOKEN_DISPOSITIVO] = tokenLimpio;
+  } else {
+    try {
+      const tokenJwt =
+        sessionStorage.getItem("centriq_access_token") ||
+        localStorage.getItem("centriq_access_token");
+      if (tokenJwt) {
+        encabezados.Authorization = `Bearer ${tokenJwt}`;
+      }
+    } catch (_err) {
+      // Continuar con autenticación por cookie de sesión
     }
-  } catch (_err) {
-    // Continuar con autenticación por cookie de sesión
   }
 
   const csrf = leerCookie("csrftoken");
@@ -72,33 +82,124 @@ function construirEncabezados(incluirJson = false) {
 }
 
 /**
- * Descarga la precarga de turnos, instalaciones y puntos (con `hash_qr_esperado`)
- * desde `GET /api/v1/movil/precarga/` y la persiste en IndexedDB particionada por `empresa_id`.
- * Si no hay conexión, devuelve la precarga almacenada localmente.
+ * Canjea un código de vinculación de un solo uso (`XXXX-XXXX`) por un `token_dispositivo`
+ * persistente en `POST /api/v1/movil/dispositivo/vincular/`.
+ *
+ * @param {{codigoVinculacion: string, nombreDispositivo?: string}} parametros
+ * @returns {Promise<{
+ *   dispositivo: {id: string, nombre_dispositivo: string, vinculado_en: string},
+ *   token_dispositivo: string,
+ *   empresa: {id: string, nombre: string, zona_horaria: string, sal_pin: string},
+ *   instalacion: {id: string, codigo: string, nombre: string, direccion: string}
+ * }>}
+ */
+export async function vincularDispositivo({ codigoVinculacion, nombreDispositivo = "" }) {
+  if (!navigator.onLine) {
+    const err = new Error("Necesitas conexión a internet para vincular este dispositivo por primera vez.");
+    err.status = 0;
+    throw err;
+  }
+
+  const codigoLimpio = String(codigoVinculacion || "").trim().toUpperCase();
+  if (!codigoLimpio) {
+    const err = new Error("Ingresa el código de vinculación entregado por tu supervisor.");
+    err.status = 400;
+    throw err;
+  }
+
+  const cuerpo = {
+    codigo_vinculacion: codigoLimpio,
+  };
+  const nombreLimpio = String(nombreDispositivo || "").trim();
+  if (nombreLimpio) {
+    cuerpo.nombre_dispositivo = nombreLimpio;
+  }
+
+  const respuesta = await fetch(URL_VINCULAR_DISPOSITIVO, {
+    method: "POST",
+    headers: construirEncabezados(true, null),
+    credentials: "same-origin",
+    cache: "no-store",
+    body: JSON.stringify(cuerpo),
+  });
+
+  if (!respuesta.ok) {
+    const detalle = await extraerMensajeError(respuesta);
+    const err = new Error(
+      detalle ||
+        (respuesta.status === 429
+          ? "Demasiados intentos de vinculación. Espera un momento antes de reintentar."
+          : `No se pudo vincular el dispositivo (HTTP ${respuesta.status}).`)
+    );
+    err.status = respuesta.status;
+    throw err;
+  }
+
+  const datos = await respuesta.json();
+  if (!datos?.token_dispositivo || !datos?.empresa?.id || !datos?.instalacion?.id) {
+    const err = new Error("La respuesta de vinculación del servidor está incompleta.");
+    err.status = 500;
+    throw err;
+  }
+  return datos;
+}
+
+/**
+ * Descarga la precarga de instalación, puntos (`hash_qr_esperado`), turnos y catálogo
+ * de guardias (`{id, nombre_completo, pin_hash}`) desde `GET /api/v1/movil/precarga/`.
+ * Si no hay conexión o el servidor devuelve 401/403 pero existe precarga local,
+ * conserva los datos locales y reporta `alertaServidor` para notificar en pantalla.
  *
  * @param {string | null} [empresaIdConocida]
+ * @param {string | null} [tokenDispositivo]
  * @returns {Promise<{
  *   origen: "SERVIDOR" | "LOCAL",
  *   empresaId: string,
  *   datos: object,
- *   actualizado_en: string
+ *   actualizado_en: string,
+ *   alertaServidor?: {status: number, codigo: "DISPOSITIVO_REVOCADO" | "CONTRATO_BLOQUEADO", mensaje: string} | null
  * }>}
  */
-export async function precargarDatosMovil(empresaIdConocida = null) {
+export async function precargarDatosMovil(empresaIdConocida = null, tokenDispositivo = null) {
   if (navigator.onLine) {
     try {
       const respuesta = await fetch(URL_PRECARGA, {
         method: "GET",
-        headers: construirEncabezados(false),
+        headers: construirEncabezados(false, tokenDispositivo),
         credentials: "same-origin",
         cache: "no-store",
       });
 
       if (respuesta.status === 401 || respuesta.status === 403) {
         const detalle = await extraerMensajeError(respuesta);
-        throw new Error(
-          detalle || "Sesión expirada o sin permisos para operar en el módulo móvil."
-        );
+        const esRevocado = respuesta.status === 401;
+        const mensaje =
+          detalle ||
+          (esRevocado
+            ? "Este dispositivo fue revocado o perdió autorización. Contacta a tu supervisor."
+            : "Operación bloqueada: el contrato de la empresa se encuentra suspendido o vencido.");
+
+        if (empresaIdConocida) {
+          const local = await obtenerPrecarga(empresaIdConocida);
+          if (local) {
+            return {
+              origen: "LOCAL",
+              empresaId: empresaIdConocida,
+              datos: local.datos,
+              actualizado_en: local.actualizado_en,
+              alertaServidor: {
+                status: respuesta.status,
+                codigo: esRevocado ? "DISPOSITIVO_REVOCADO" : "CONTRATO_BLOQUEADO",
+                mensaje,
+              },
+            };
+          }
+        }
+
+        const err = new Error(mensaje);
+        err.status = respuesta.status;
+        err.codigo = esRevocado ? "DISPOSITIVO_REVOCADO" : "CONTRATO_BLOQUEADO";
+        throw err;
       }
 
       if (!respuesta.ok) {
@@ -118,9 +219,12 @@ export async function precargarDatosMovil(empresaIdConocida = null) {
         empresaId,
         datos,
         actualizado_en: datos.generado_en || new Date().toISOString(),
+        alertaServidor: null,
       };
     } catch (errorRed) {
-      // Si hay precarga local para la empresa conocida, operar en modo Offline-First
+      if (errorRed?.status === 401 || errorRed?.status === 403) {
+        throw errorRed;
+      }
       if (empresaIdConocida) {
         const local = await obtenerPrecarga(empresaIdConocida);
         if (local) {
@@ -129,6 +233,7 @@ export async function precargarDatosMovil(empresaIdConocida = null) {
             empresaId: empresaIdConocida,
             datos: local.datos,
             actualizado_en: local.actualizado_en,
+            alertaServidor: null,
           };
         }
       }
@@ -145,22 +250,26 @@ export async function precargarDatosMovil(empresaIdConocida = null) {
         empresaId: empresaIdConocida,
         datos: local.datos,
         actualizado_en: local.actualizado_en,
+        alertaServidor: null,
       };
     }
   }
 
   throw new Error(
-    "Sin conexión y sin precarga local disponible. Conéctate brevemente para descargar tu turno."
+    "Sin conexión y sin precarga local disponible. Conéctate brevemente para descargar los datos de la instalación."
   );
 }
 
 /**
- * Envía en lote todos los marcajes y novedades pendientes a `POST /api/v1/movil/sincronizar/`
+ * Envía en lote todas las rondas, marcajes y novedades pendientes a `POST /api/v1/movil/sincronizar/`
  * respetando exactamente `PeticionSincronizarMovil` de `aplicaciones/rondas/contratos_api.py`.
+ * Ante 401 (dispositivo revocado) o 403 (contrato suspendido) preserva intactos los datos locales.
  *
  * @param {string} empresaId
+ * @param {{tokenDispositivo?: string | null, dispositivoId?: string | null}} [opciones]
  * @returns {Promise<{
- *   estado: "SINCRONIZADO" | "AL_DIA" | "SIN_CONEXION" | "OCUPADO" | "ERROR",
+ *   estado: "SINCRONIZADO" | "AL_DIA" | "SIN_CONEXION" | "OCUPADO" | "DISPOSITIVO_REVOCADO" | "CONTRATO_BLOQUEADO" | "ERROR",
+ *   status?: number,
  *   creados: number,
  *   duplicados: number,
  *   rechazados: number,
@@ -168,7 +277,9 @@ export async function precargarDatosMovil(empresaIdConocida = null) {
  *   mensaje: string
  * }>}
  */
-export async function sincronizarPendientes(empresaId) {
+export async function sincronizarPendientes(empresaId, opciones = {}) {
+  const { tokenDispositivo = null, dispositivoId = null } = opciones;
+
   if (!empresaId) {
     return {
       estado: "ERROR",
@@ -219,7 +330,7 @@ export async function sincronizarPendientes(empresaId) {
 
   try {
     const cuerpoPeticion = {
-      dispositivo_id: obtenerOGenerarDispositivoId(),
+      dispositivo_id: dispositivoId || obtenerOGenerarDispositivoId(),
       enviado_en_dispositivo: new Date().toISOString(),
       rondas: (cola.rondas || []).map((item) => item.payload),
       marcajes: cola.marcajes.map((item) => item.payload),
@@ -228,15 +339,46 @@ export async function sincronizarPendientes(empresaId) {
 
     const respuesta = await fetch(URL_SINCRONIZAR, {
       method: "POST",
-      headers: construirEncabezados(true),
+      headers: construirEncabezados(true, tokenDispositivo),
       credentials: "same-origin",
       body: JSON.stringify(cuerpoPeticion),
     });
+
+    if (respuesta.status === 401) {
+      const detalle = await extraerMensajeError(respuesta);
+      return {
+        estado: "DISPOSITIVO_REVOCADO",
+        status: 401,
+        creados: 0,
+        duplicados: 0,
+        rechazados: 0,
+        pendientesRestantes: cola.totalPendientes,
+        mensaje:
+          detalle ||
+          "Dispositivo revocado por el supervisor. Tus registros locales siguen guardados de forma segura.",
+      };
+    }
+
+    if (respuesta.status === 403) {
+      const detalle = await extraerMensajeError(respuesta);
+      return {
+        estado: "CONTRATO_BLOQUEADO",
+        status: 403,
+        creados: 0,
+        duplicados: 0,
+        rechazados: 0,
+        pendientesRestantes: cola.totalPendientes,
+        mensaje:
+          detalle ||
+          "Contrato suspendido o vencido. Tus registros locales siguen guardados en este dispositivo.",
+      };
+    }
 
     if (!respuesta.ok) {
       const detalle = await extraerMensajeError(respuesta);
       return {
         estado: "ERROR",
+        status: respuesta.status,
         creados: 0,
         duplicados: 0,
         rechazados: 0,
@@ -335,6 +477,19 @@ async function extraerMensajeError(respuesta) {
     if (typeof cuerpo?.error === "string") {
       return cuerpo.error;
     }
+    if (Array.isArray(cuerpo?.non_field_errors) && cuerpo.non_field_errors[0]) {
+      return String(cuerpo.non_field_errors[0]);
+    }
+    if (cuerpo && typeof cuerpo === "object") {
+      for (const valor of Object.values(cuerpo)) {
+        if (Array.isArray(valor) && valor.length > 0) {
+          return String(valor[0]);
+        }
+        if (typeof valor === "string" && valor.trim()) {
+          return valor;
+        }
+      }
+    }
   } catch (_err) {
     // Respuesta no JSON
   }
@@ -347,6 +502,8 @@ async function extraerMensajeError(respuesta) {
  *
  * @param {{
  *   obtenerEmpresaId: () => string | null,
+ *   obtenerTokenDispositivo?: () => string | null,
+ *   obtenerDispositivoId?: () => string | null,
  *   alCambiarRed: (enLinea: boolean) => void,
  *   alTerminarSincronizacion: (resultado: object) => void
  * }} manejadores
@@ -354,6 +511,8 @@ async function extraerMensajeError(respuesta) {
  */
 export function iniciarObservadorRed({
   obtenerEmpresaId,
+  obtenerTokenDispositivo = () => null,
+  obtenerDispositivoId = () => null,
   alCambiarRed,
   alTerminarSincronizacion,
 }) {
@@ -367,7 +526,10 @@ export function iniciarObservadorRed({
       if (!empresaId) {
         return;
       }
-      const resultado = await sincronizarPendientes(empresaId);
+      const resultado = await sincronizarPendientes(empresaId, {
+        tokenDispositivo: obtenerTokenDispositivo(),
+        dispositivoId: obtenerDispositivoId(),
+      });
       alTerminarSincronizacion(resultado);
     }, 600);
   };

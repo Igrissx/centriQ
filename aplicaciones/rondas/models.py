@@ -55,6 +55,14 @@ class EjecucionRonda(ModeloBaseEmpresa):
         related_name="ejecuciones_ronda",
         verbose_name="Guardia",
     )
+    dispositivo = models.ForeignKey(
+        "operaciones.DispositivoInstalacion",
+        on_delete=models.SET_NULL,
+        related_name="ejecuciones_ronda",
+        null=True,
+        blank=True,
+        verbose_name="Dispositivo de instalación",
+    )
     estado = models.CharField(
         max_length=16,
         choices=Estado.choices,
@@ -135,6 +143,7 @@ class EjecucionRonda(ModeloBaseEmpresa):
             "instalacion": self.instalacion,
             "turno": self.turno,
             "guardia": self.guardia,
+            "dispositivo": self.dispositivo,
         }.items():
             if obj is not None and self.empresa_id and obj.empresa_id != self.empresa_id:
                 raise ValidationError(
@@ -143,6 +152,14 @@ class EjecucionRonda(ModeloBaseEmpresa):
         if self.instalacion_id and self.turno_id and self.turno.instalacion_id != self.instalacion_id:
             raise ValidationError(
                 {"turno": "El turno debe corresponder a la misma instalación de la ronda."}
+            )
+        if (
+            self.instalacion_id
+            and self.dispositivo_id
+            and self.dispositivo.instalacion_id != self.instalacion_id
+        ):
+            raise ValidationError(
+                {"dispositivo": "El dispositivo debe corresponder a la misma instalación de la ronda."}
             )
 
     @property

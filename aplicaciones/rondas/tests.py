@@ -678,3 +678,339 @@ class ApiMovilSeguridadYContratoTests(TestCase):
         resp_sa_det_b = self.client.get(reverse("panel:detalle_ronda", args=[ronda_b.id]))
         self.assertEqual(resp_sa_det_b.status_code, 200)
         self.assertFalse(resp_sa_det_b.context["tiene_coordenadas_mapa"])
+
+
+class ModoDispositivoApiMovilTests(TestCase):
+    """Pruebas integrales del Modo Dispositivo por Instalación, PIN hash y sincronización multi-guardia."""
+
+    def setUp(self) -> None:
+        self.cliente = APIClient()
+        hoy = timezone.localdate()
+
+        self.plan = PlanSuscripcion.objects.create(
+            codigo="PRO_DISP",
+            nombre="Plan Dispositivos",
+            max_instalaciones=10,
+            max_puntos_control=100,
+            max_guardias=50,
+        )
+        self.empresa_a = Empresa.objects.create(
+            razon_social="Seguridad Dispositivo Alfa SpA",
+            rut_identificador="76.810.001-1",
+            correo_contacto="disp@alfa.cl",
+        )
+        self.empresa_b = Empresa.objects.create(
+            razon_social="Seguridad Dispositivo Beta SpA",
+            rut_identificador="76.810.002-2",
+            correo_contacto="disp@beta.cl",
+        )
+        self.contrato_a = ContratoEmpresa.objects.create(
+            empresa=self.empresa_a,
+            plan=self.plan,
+            estado=ContratoEmpresa.Estado.ACTIVO,
+            fecha_inicio=hoy - timedelta(days=5),
+            fecha_vencimiento=hoy + timedelta(days=60),
+        )
+        self.contrato_b = ContratoEmpresa.objects.create(
+            empresa=self.empresa_b,
+            plan=self.plan,
+            estado=ContratoEmpresa.Estado.ACTIVO,
+            fecha_inicio=hoy - timedelta(days=5),
+            fecha_vencimiento=hoy + timedelta(days=60),
+        )
+        self.supervisor_a = Usuario.objects.create_user(
+            username="sup_disp_a",
+            password="PasswordSegura123!",
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.SUPERVISOR,
+        )
+        self.inst_a1 = Instalacion.objects.create(
+            empresa=self.empresa_a,
+            codigo="DISP-A1",
+            nombre="Edificio Central",
+            latitud_referencia=Decimal("-33.437200"),
+            longitud_referencia=Decimal("-70.650600"),
+            radio_geocerca_metros=150,
+        )
+        self.inst_a2 = Instalacion.objects.create(
+            empresa=self.empresa_a,
+            codigo="DISP-A2",
+            nombre="Bodega Periférica",
+        )
+        self.inst_b1 = Instalacion.objects.create(
+            empresa=self.empresa_b,
+            codigo="DISP-B1",
+            nombre="Planta Beta",
+        )
+        self.punto_a1 = PuntoControl.objects.create(
+            empresa=self.empresa_a,
+            instalacion=self.inst_a1,
+            codigo_interno="QR-01",
+            nombre="Acceso Principal",
+            latitud=Decimal("-33.437200"),
+            longitud=Decimal("-70.650600"),
+            requiere_foto=False,
+        )
+        self.guardia_1 = Usuario.objects.create_user(
+            username="grd_pin_1",
+            password=None,
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.GUARDIA,
+            first_name="Juan",
+            last_name="Pérez",
+            rut_documento="17.123.456-7",
+            pin_ronda="1712",
+        )
+        self.guardia_2 = Usuario.objects.create_user(
+            username="grd_pin_2",
+            password=None,
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.GUARDIA,
+            first_name="María",
+            last_name="González",
+            rut_documento="19.876.543-2",
+            pin_ronda="1987",
+        )
+        self.guardia_restringido = Usuario.objects.create_user(
+            username="grd_pin_rest",
+            password=None,
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.GUARDIA,
+            first_name="Solo",
+            last_name="Bodega",
+            rut_documento="15.555.555-5",
+            pin_ronda="1555",
+        )
+        self.guardia_restringido.instalaciones_asignadas.set([self.inst_a2])
+        self.guardia_b = Usuario.objects.create_user(
+            username="grd_pin_b",
+            password=None,
+            empresa=self.empresa_b,
+            rol=Usuario.Rol.GUARDIA,
+            first_name="Guardia",
+            last_name="Beta",
+            rut_documento="16.111.222-3",
+            pin_ronda="1611",
+        )
+
+    def test_calcular_pin_hash_formula_canonica(self) -> None:
+        import hashlib
+
+        from aplicaciones.cuentas.servicios import calcular_pin_hash
+
+        esperado = hashlib.sha256(
+            f"centriq-pin-v1:{str(self.empresa_a.id).lower()}:1712".encode("utf-8")
+        ).hexdigest()
+        obtenido = calcular_pin_hash(self.empresa_a.id, "1712")
+        self.assertEqual(obtenido, esperado)
+        self.assertEqual(len(obtenido), 64)
+
+    def test_vincular_codigo_precarga_sin_secretos_sincronizar_revocar_y_contrato(self) -> None:
+        from aplicaciones.cuentas.servicios import calcular_pin_hash
+        from aplicaciones.operaciones.servicios import (
+            crear_dispositivo_instalacion_empresa,
+            revocar_dispositivo_instalacion_empresa,
+        )
+
+        # 1. Generar código de vinculación desde servicio y canjear vía API pública
+        dispositivo, codigo = crear_dispositivo_instalacion_empresa(
+            self.empresa_a,
+            instalacion_id=self.inst_a1.id,
+            nombre_dispositivo="Celular Garita 1",
+            actor=self.supervisor_a,
+        )
+        url_vincular = reverse("rondas:movil_vincular_dispositivo")
+        resp_vinc = self.cliente.post(
+            url_vincular,
+            {"codigo_vinculacion": codigo, "nombre_dispositivo": "Samsung Garita 1"},
+            format="json",
+        )
+        self.assertEqual(resp_vinc.status_code, status.HTTP_200_OK)
+        token_disp = resp_vinc.data["token_dispositivo"]
+        self.assertTrue(len(token_disp) >= 32)
+        self.assertEqual(resp_vinc.data["empresa"]["sal_pin"], str(self.empresa_a.id).lower())
+        self.assertEqual(resp_vinc.data["instalacion"]["id"], str(self.inst_a1.id))
+        self.assertTrue(
+            AuditoriaAccion.objects.filter(
+                empresa=self.empresa_a,
+                accion="DISPOSITIVO_VINCULADO",
+                entidad_id=str(dispositivo.id),
+            ).exists()
+        )
+
+        # Reutilizar código ya canjeado -> 400
+        resp_reuso = self.cliente.post(
+            url_vincular, {"codigo_vinculacion": codigo}, format="json"
+        )
+        self.assertEqual(resp_reuso.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. GET /api/v1/movil/precarga/ con X-Dispositivo-Token
+        url_precarga = reverse("rondas:movil_precarga")
+        resp_prec = self.cliente.get(
+            url_precarga, HTTP_X_DISPOSITIVO_TOKEN=token_disp
+        )
+        self.assertEqual(resp_prec.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_prec.data["modo"], "DISPOSITIVO")
+        self.assertEqual(resp_prec.data["version_esquema"], "2.0")
+        self.assertIsNone(resp_prec.data["guardia"])
+        self.assertEqual(resp_prec.data["instalacion"]["id"], str(self.inst_a1.id))
+        self.assertEqual(len(resp_prec.data["instalaciones"]), 1)
+
+        # Verificar que guardias incluye a guardia_1 y guardia_2, excluye a guardia_restringido y guardia_b
+        ids_guardias = {g["id"] for g in resp_prec.data["guardias"]}
+        self.assertEqual(ids_guardias, {str(self.guardia_1.id), str(self.guardia_2.id)})
+        for g_item in resp_prec.data["guardias"]:
+            self.assertNotIn("pin_ronda", g_item)
+            self.assertNotIn("rut_documento", g_item)
+            if g_item["id"] == str(self.guardia_1.id):
+                self.assertEqual(
+                    g_item["pin_hash"], calcular_pin_hash(self.empresa_a.id, "1712")
+                )
+
+        # También funciona con Authorization: Dispositivo <token>
+        resp_prec_alias = self.cliente.get(
+            url_precarga, HTTP_AUTHORIZATION=f"Dispositivo {token_disp}"
+        )
+        self.assertEqual(resp_prec_alias.status_code, status.HTTP_200_OK)
+
+        # 3. POST /api/v1/movil/sincronizar/ con dos guardias distintos + rechazo de guardia ajeno/restringido
+        ahora = timezone.now()
+        ronda_uuid_1 = str(uuid.uuid4())
+        marcaje_uuid_1 = str(uuid.uuid4())
+        novedad_uuid_2 = str(uuid.uuid4())
+        ronda_uuid_ajeno = str(uuid.uuid4())
+        ronda_uuid_otra_inst = str(uuid.uuid4())
+
+        payload_sync = {
+            "dispositivo_id": str(dispositivo.id),
+            "enviado_en_dispositivo": ahora.isoformat(),
+            "guardia_id": str(self.guardia_1.id),
+            "rondas": [
+                {
+                    "uuid_cliente": ronda_uuid_1,
+                    "instalacion_id": str(self.inst_a1.id),
+                    "guardia_id": str(self.guardia_1.id),
+                    "estado": "FINALIZADA",
+                    "iniciada_en_dispositivo": (ahora - timedelta(minutes=10)).isoformat(),
+                    "finalizada_en_dispositivo": ahora.isoformat(),
+                    "puntos_esperados": 1,
+                    "puntos_marcados": 1,
+                },
+                {
+                    "uuid_cliente": ronda_uuid_ajeno,
+                    "instalacion_id": str(self.inst_a1.id),
+                    "guardia_id": str(self.guardia_b.id),
+                    "estado": "FINALIZADA",
+                    "iniciada_en_dispositivo": ahora.isoformat(),
+                },
+                {
+                    "uuid_cliente": ronda_uuid_otra_inst,
+                    "instalacion_id": str(self.inst_a2.id),
+                    "guardia_id": str(self.guardia_1.id),
+                    "estado": "FINALIZADA",
+                    "iniciada_en_dispositivo": ahora.isoformat(),
+                },
+            ],
+            "marcajes": [
+                {
+                    "uuid_cliente": marcaje_uuid_1,
+                    "ejecucion_ronda_uuid_cliente": ronda_uuid_1,
+                    "instalacion_id": str(self.inst_a1.id),
+                    "punto_control_id": str(self.punto_a1.id),
+                    "qr_escaneado": self.punto_a1.codigo_qr_firmado,
+                    "registrado_en_dispositivo": (ahora - timedelta(minutes=5)).isoformat(),
+                },
+            ],
+            "novedades": [
+                {
+                    "uuid_cliente": novedad_uuid_2,
+                    "guardia_id": str(self.guardia_2.id),
+                    "instalacion_id": str(self.inst_a1.id),
+                    "categoria": "INFRAESTRUCTURA",
+                    "severidad": "ALTA",
+                    "titulo": "Luminaria apagada",
+                    "descripcion": "Poste sector acceso principal sin energía.",
+                    "registrado_en_dispositivo": ahora.isoformat(),
+                },
+            ],
+        }
+        url_sync = reverse("rondas:movil_sincronizar")
+        resp_sync = self.cliente.post(
+            url_sync,
+            payload_sync,
+            format="json",
+            HTTP_X_DISPOSITIVO_TOKEN=token_disp,
+        )
+        self.assertEqual(resp_sync.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_sync.data["resumen"]["rondas_creadas"], 1)
+        self.assertEqual(resp_sync.data["resumen"]["rondas_rechazadas"], 2)
+        self.assertEqual(resp_sync.data["resumen"]["marcajes_creados"], 1)
+        self.assertEqual(resp_sync.data["resumen"]["novedades_creadas"], 1)
+
+        ronda_bd = EjecucionRonda.objects.get(uuid_cliente=ronda_uuid_1)
+        self.assertEqual(ronda_bd.guardia_id, self.guardia_1.id)
+        self.assertEqual(ronda_bd.dispositivo_id, dispositivo.id)
+        marcaje_bd = RegistroRonda.objects.get(uuid_cliente=marcaje_uuid_1)
+        self.assertEqual(marcaje_bd.guardia_id, self.guardia_1.id)
+        novedad_bd = NovedadRonda.objects.get(uuid_cliente=novedad_uuid_2)
+        self.assertEqual(novedad_bd.guardia_id, self.guardia_2.id)
+
+        # 4. Contrato suspendido -> 403 en precarga y sincronizar
+        self.contrato_a.estado = ContratoEmpresa.Estado.SUSPENDIDO
+        self.contrato_a.save(update_fields=["estado"])
+        self.assertEqual(
+            self.cliente.get(url_precarga, HTTP_X_DISPOSITIVO_TOKEN=token_disp).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.cliente.post(
+                url_sync, payload_sync, format="json", HTTP_X_DISPOSITIVO_TOKEN=token_disp
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.contrato_a.estado = ContratoEmpresa.Estado.ACTIVO
+        self.contrato_a.save(update_fields=["estado"])
+
+        # 5. Dispositivo revocado -> 401 en precarga y sincronizar
+        revocar_dispositivo_instalacion_empresa(
+            self.empresa_a, dispositivo_id=dispositivo.id, actor=self.supervisor_a
+        )
+        self.assertEqual(
+            self.cliente.get(url_precarga, HTTP_X_DISPOSITIVO_TOKEN=token_disp).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.cliente.post(
+                url_sync, payload_sync, format="json", HTTP_X_DISPOSITIVO_TOKEN=token_disp
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_vinculacion_directa_supervisor_y_shell_pwa_sin_sesion(self) -> None:
+        url_vincular = reverse("rondas:movil_vincular_dispositivo")
+
+        # Anónimo sin código -> 401
+        resp_anon = self.cliente.post(
+            url_vincular, {"instalacion_id": str(self.inst_a1.id)}, format="json"
+        )
+        self.assertEqual(resp_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Supervisor autenticado vincula directo -> 200
+        self.cliente.force_authenticate(user=self.supervisor_a)
+        resp_dir = self.cliente.post(
+            url_vincular,
+            {"instalacion_id": str(self.inst_a1.id), "nombre_dispositivo": "Tablet Recepción"},
+            format="json",
+        )
+        self.assertEqual(resp_dir.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp_dir.data["token_dispositivo"])
+
+        # Cross-tenant: supervisor A intentando vincular instalación de Empresa B -> 403
+        resp_cross = self.cliente.post(
+            url_vincular, {"instalacion_id": str(self.inst_b1.id)}, format="json"
+        )
+        self.assertEqual(resp_cross.status_code, status.HTTP_403_FORBIDDEN)
+
+        # GET /pwa/ sin sesión Django -> 200 (modo dispositivo sin login)
+        resp_pwa = self.client.get(reverse("pwa:ronda"))
+        self.assertEqual(resp_pwa.status_code, 200)

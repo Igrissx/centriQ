@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="CentriQ">
   <meta name="application-name" content="CentriQ">
-  <title>CentriQ Guardia — Ronda en Terreno</title>
+  <title>CentriQ Guardia — Control de Rondas</title>
   <link rel="manifest" href="/pwa/manifest.json">
   <link rel="icon" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.ico' %}" sizes="48x48">
   <link rel="icon" type="image/svg+xml" href="{% static 'CentriQ-Brand-Kit/02-web/favicon.svg' %}">
@@ -18,447 +18,592 @@
   <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
   <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
-  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=9">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=10">
 </head>
 <body
-  data-empresa-id="{{ request.user.empresa_id|default:'' }}"
-  data-usuario-nombre="{{ request.user.get_full_name|default:request.user.username }}"
+  data-empresa-id="{% if request.user.is_authenticated %}{{ request.user.empresa_id|default:'' }}{% endif %}"
+  data-usuario-nombre="{% if request.user.is_authenticated %}{{ request.user.get_full_name|default:request.user.username }}{% endif %}"
   data-logout-url="/cuentas/salir/"
 >
-  <!-- Barra superior fija con indicador permanente de red y pendientes -->
-  <header class="barra-superior">
-    <div class="barra-superior__fila">
-      <div class="marca-pwa">
-        <img
-          src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
-          alt="CentriQ Guardia"
-          class="marca-pwa__logo"
+  <!-- PANTALLA INICIAL DE VINCULACIÓN ÚNICA DEL DISPOSITIVO -->
+  <section id="pantalla-vinculacion" class="pantalla-vinculacion" aria-label="Vincular dispositivo de instalación" hidden>
+    <div class="pwa-login-contenedor">
+      <div class="pwa-login-tarjeta">
+        <div class="pwa-login-cabecera">
+          <img
+            src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
+            alt="CentriQ"
+            class="pwa-login-logo"
+          >
+          <span class="pwa-login-chip">Dispositivo de Instalación</span>
+          <h1 class="pwa-login-titulo">Vincular teléfono</h1>
+          <p class="pwa-login-subtitulo">
+            Ingresa el código de vinculación de un solo uso entregado por tu supervisor. Esta configuración se realiza una sola vez.
+          </p>
+        </div>
+
+        <div id="error-vinculacion" class="pwa-login-error" role="alert" hidden></div>
+
+        <form id="form-vincular-dispositivo" class="pwa-login-form" novalidate>
+          <div class="pwa-login-campo">
+            <label for="input-codigo-vinculacion" class="pwa-login-etiqueta">
+              Código de vinculación
+            </label>
+            <input
+              type="text"
+              id="input-codigo-vinculacion"
+              class="pwa-login-input pwa-login-input--codigo"
+              placeholder="XXXX-XXXX"
+              maxlength="12"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              required
+            >
+          </div>
+
+          <div class="pwa-login-campo">
+            <label for="input-nombre-dispositivo" class="pwa-login-etiqueta">
+              Nombre del dispositivo (opcional)
+            </label>
+            <input
+              type="text"
+              id="input-nombre-dispositivo"
+              class="pwa-login-input"
+              placeholder="Ej. Teléfono Portería"
+              maxlength="120"
+              autocomplete="off"
+            >
+          </div>
+
+          <button type="submit" id="btn-vincular-dispositivo" class="pwa-login-boton">
+            Vincular dispositivo
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- SHELL OPERATIVO DEL DISPOSITIVO VINCULADO -->
+  <div id="shell-operativo" hidden>
+    <!-- Barra superior fija con indicador permanente de red y pendientes -->
+    <header class="barra-superior">
+      <div class="barra-superior__fila">
+        <div class="marca-pwa">
+          <img
+            src="{% static 'CentriQ-Brand-Kit/01-logos/svg/centriq-horizontal-sin-bajada-negativo.svg' %}"
+            alt="CentriQ Guardia"
+            class="marca-pwa__logo"
+          >
+          <p id="resumen-guardia" class="resumen-guardia">
+            CentriQ · Dispositivo de rondas
+          </p>
+        </div>
+
+        <button
+          type="button"
+          id="btn-cerrar-sesion"
+          class="btn btn--secundario btn--chico"
+          aria-label="Cerrar sesión de usuario"
+          hidden
         >
-        <p id="resumen-guardia" class="resumen-guardia">
-          {{ request.user.get_full_name|default:request.user.username|default:"Guardia en terreno" }}
-        </p>
-      </div>
-
-      <button
-        type="button"
-        id="btn-cerrar-sesion"
-        class="btn btn--secundario btn--chico"
-        aria-label="Cerrar sesión y limpiar datos locales"
-      >
-        Salir
-      </button>
-    </div>
-
-    <div class="barra-superior__fila">
-      <div
-        id="indicador-red"
-        class="insignia-red insignia-red--en-linea"
-        role="status"
-        aria-live="polite"
-      >
-        <span class="insignia-red__punto" aria-hidden="true"></span>
-        <span id="indicador-red-texto">En línea</span>
-      </div>
-
-      <button
-        type="button"
-        id="btn-sincronizar-manual"
-        class="btn btn--primario btn--chico"
-      >
-        Sincronizar
-      </button>
-    </div>
-  </header>
-
-  <main class="contenedor-pwa">
-    <!-- Banner de estado de contrato SaaS (Suspendido / Vencido / Por vencer) -->
-    <div id="banner-contrato" class="banner-alerta" role="alert" hidden></div>
-
-    <!-- Banner permanente de cronómetro cuando hay una ronda en curso -->
-    <section id="banner-ronda-activa" class="banner-ronda-activa" aria-live="off" hidden>
-      <div class="banner-ronda-activa__izq">
-        <span class="banner-ronda-activa__etiqueta">Ronda en curso</span>
-        <strong id="cronometro-total" class="banner-ronda-activa__reloj">00:00:00</strong>
-        <span id="cronometro-tramo" class="banner-ronda-activa__tramo">Tramo actual: +00:00</span>
-      </div>
-      <div class="banner-ronda-activa__der">
-        <span id="progreso-ronda-badge" class="etiqueta etiqueta--exito">0 / 0 pts</span>
-        <button type="button" id="btn-finalizar-ronda-top" class="btn btn--peligro btn--chico">
-          Finalizar
+          Salir
         </button>
       </div>
-    </section>
 
-    <!-- VISTA 1: INICIO DE RONDA O RONDA EN CURSO -->
-    <section data-panel="ronda" aria-label="Ronda y puntos de control">
-      <!-- Subvista A: Inicio (solo selección de instalación/turno + Iniciar ronda) -->
-      <div id="vista-inicio-ronda" class="tarjeta">
-        <div class="fila-espaciada">
-          <h2 class="tarjeta__titulo" style="margin-bottom: 0;">Iniciar nueva ronda</h2>
-          <button
-            type="button"
-            id="btn-actualizar-precarga"
-            class="btn btn--secundario btn--chico"
-          >
-            Actualizar
-          </button>
+      <div class="barra-superior__fila">
+        <div
+          id="indicador-red"
+          class="insignia-red insignia-red--en-linea"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="insignia-red__punto" aria-hidden="true"></span>
+          <span id="indicador-red-texto">En línea</span>
         </div>
 
-        <div class="campo" style="margin-top: 12px;">
-          <label for="selector-turno" class="campo__etiqueta">Seleccionar instalación o turno</label>
-          <select id="selector-turno" class="campo__select">
-            <option value="">Cargando instalaciones precargadas...</option>
-          </select>
-        </div>
+        <button
+          type="button"
+          id="btn-sincronizar-manual"
+          class="btn btn--primario btn--chico"
+        >
+          Sincronizar
+        </button>
+      </div>
+    </header>
 
-        <div id="info-instalacion"></div>
-
-        <div class="acciones-ronda-principal" style="margin-top: 16px;">
-          <button
-            type="button"
-            id="btn-iniciar-ronda"
-            class="btn btn--primario btn--ancho"
-          >
-            ▶ Iniciar ronda
-          </button>
-        </div>
+    <main class="contenedor-pwa">
+      <!-- Banner de estado de dispositivo (401 revocado / 403 contrato bloqueado) -->
+      <div id="banner-estado-dispositivo" class="banner-alerta" role="alert" hidden>
+        <p id="banner-estado-dispositivo-texto" style="margin: 0;"></p>
+        <button
+          type="button"
+          id="btn-reconfigurar-dispositivo"
+          class="btn btn--secundario btn--chico"
+          style="margin-top: 10px;"
+          hidden
+        >
+          Desvincular y volver a vincular
+        </button>
       </div>
 
-      <!-- Subvista B: Ronda en curso (solo visible al iniciar ronda) -->
-      <div id="vista-ronda-en-curso" hidden>
-        <div class="tarjeta">
-          <div class="fila-espaciada">
-            <div>
-              <span class="texto-micro">Instalación en recorrido</span>
-              <h2 id="titulo-instalacion-ronda-activa" class="tarjeta__titulo" style="margin-bottom: 0;">Ronda en curso</h2>
-            </div>
-            <span id="etiqueta-estado-ronda-activa" class="etiqueta etiqueta--exito">Activa</span>
+      <!-- Banner de estado de contrato SaaS (Suspendido / Vencido / Por vencer) -->
+      <div id="banner-contrato" class="banner-alerta" role="alert" hidden></div>
+
+      <!-- Banner permanente de cronómetro cuando hay una ronda en curso -->
+      <section id="banner-ronda-activa" class="banner-ronda-activa" aria-live="off" hidden>
+        <div class="banner-ronda-activa__izq">
+          <span class="banner-ronda-activa__etiqueta">
+            Ronda en curso · <span id="guardia-ronda-activa-badge">Guardia</span>
+          </span>
+          <strong id="cronometro-total" class="banner-ronda-activa__reloj">00:00:00</strong>
+          <span id="cronometro-tramo" class="banner-ronda-activa__tramo">Tramo actual: +00:00</span>
+        </div>
+        <div class="banner-ronda-activa__der">
+          <span id="progreso-ronda-badge" class="etiqueta etiqueta--exito">0 / 0 pts</span>
+          <button type="button" id="btn-finalizar-ronda-top" class="btn btn--peligro btn--chico">
+            Terminar
+          </button>
+        </div>
+      </section>
+
+      <!-- VISTA 1: PANTALLA PRINCIPAL DEL DISPOSITIVO O RONDA EN CURSO -->
+      <section data-panel="ronda" aria-label="Ronda y puntos de control">
+        <!-- Subvista A: Pantalla principal del dispositivo (sin usuario ni contraseña) -->
+        <div id="vista-inicio-ronda" class="tarjeta tarjeta-principal-dispositivo">
+          <div class="cabecera-instalacion-principal">
+            <span id="subtitulo-empresa-principal" class="texto-empresa-principal">Empresa</span>
+            <h1 id="titulo-instalacion-principal" class="titulo-instalacion-principal">
+              Cargando instalación...
+            </h1>
+            <span id="badge-nombre-dispositivo" class="etiqueta etiqueta--neutro" hidden></span>
           </div>
 
-          <!-- Barra de progreso de la ronda en curso -->
-          <div id="bloque-progreso-ronda" class="bloque-progreso-ronda">
+          <div id="bloque-selector-turno" class="campo" style="margin-top: 12px;" hidden>
+            <label for="selector-turno" class="campo__etiqueta">Seleccionar instalación o turno</label>
+            <select id="selector-turno" class="campo__select">
+              <option value="">Cargando instalaciones precargadas...</option>
+            </select>
+          </div>
+
+          <div id="info-instalacion" class="info-instalacion-principal"></div>
+
+          <div class="acciones-ronda-principal" style="margin-top: 18px;">
+            <button
+              type="button"
+              id="btn-iniciar-ronda"
+              class="btn btn--primario btn--grande btn--ancho"
+            >
+              ▶ Iniciar ronda
+            </button>
+          </div>
+
+          <div class="acciones-discretas-dispositivo">
+            <button
+              type="button"
+              id="btn-actualizar-precarga"
+              class="btn-discreto"
+            >
+              ↻ Actualizar datos
+            </button>
+            <button
+              type="button"
+              id="btn-desvincular-dispositivo"
+              class="btn-discreto btn-discreto--peligro"
+            >
+              Desvincular dispositivo
+            </button>
+          </div>
+        </div>
+
+        <!-- Subvista B: Ronda en curso (visible solo tras validar PIN del guardia) -->
+        <div id="vista-ronda-en-curso" hidden>
+          <div class="tarjeta">
             <div class="fila-espaciada">
-              <span class="texto-micro">Progreso de puntos marcados</span>
-              <strong id="texto-progreso-ronda" class="texto-micro">0 / 0</strong>
-            </div>
-            <div class="barra-progreso-ronda" aria-hidden="true">
-              <div id="barra-progreso-ronda-relleno" class="barra-progreso-ronda__relleno" style="width: 0%;"></div>
-            </div>
-          </div>
-
-          <div class="acciones-ronda-principal" style="margin-top: 14px;">
-            <button
-              type="button"
-              id="btn-ir-escanear"
-              class="btn btn--primario btn--ancho"
-            >
-              Escanear Punto QR
-            </button>
-            <button
-              type="button"
-              id="btn-finalizar-ronda"
-              class="btn btn--peligro btn--ancho"
-            >
-              ■ Finalizar ronda
-            </button>
-          </div>
-        </div>
-
-        <div class="tarjeta">
-          <h2 class="tarjeta__titulo">Puntos de Control de la Ronda</h2>
-          <div id="lista-puntos-control" class="lista-tarjetas">
-            <p class="estado-vacio">Cargando puntos de control...</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VISTA 2: ESCÁNER QR Y FLUJO PASO A PASO DE MARCAJE OFFLINE -->
-    <section data-panel="escanear" aria-label="Escáner QR de puntos de control" hidden>
-      <div class="tarjeta">
-        <div class="fila-espaciada" style="margin-bottom: 10px;">
-          <div>
-            <span id="subtitulo-escaner-ronda" class="texto-micro">Escáner paso a paso</span>
-            <h2 id="titulo-escaner-ronda" class="tarjeta__titulo" style="margin-bottom: 0;">Escáner QR Offline</h2>
-          </div>
-          <span id="badge-progreso-escaner" class="etiqueta etiqueta--neutro" hidden>0 / 0 pts</span>
-        </div>
-
-        <!-- Bloque de cámara: visible al iniciar ronda y al pulsar "Siguiente punto"; oculto tras escanear -->
-        <div id="bloque-camara-qr">
-          <p class="texto-secundario" style="margin-bottom: 12px;">
-            Apunta la cámara trasera al código QR firmado del punto de control. La validación SHA-256 funciona sin internet.
-          </p>
-
-          <div id="visor-lector-qr" class="visor-qr" aria-label="Visor de cámara QR"></div>
-
-          <button
-            type="button"
-            id="btn-toggle-camara"
-            class="btn btn--secundario btn--ancho"
-          >
-            Iniciar cámara QR
-          </button>
-
-          <div id="error-validacion-qr" class="caja-validacion caja-validacion--error" role="alert" hidden></div>
-
-          <!-- Contingencia en caso de cámara no disponible -->
-          <details class="detalles-contingencia">
-            <summary>Ingreso de contingencia (si la cámara falla)</summary>
-            <form id="form-qr-manual">
-              <div class="campo">
-                <label for="input-qr-manual" class="campo__etiqueta">Token QR firmado</label>
-                <input
-                  type="text"
-                  id="input-qr-manual"
-                  class="campo__entrada"
-                  placeholder="empresa|instalacion|punto|firma"
-                  autocomplete="off"
-                >
+              <div>
+                <span id="guardia-en-curso-texto" class="texto-micro">Guardia en ronda</span>
+                <h2 id="titulo-instalacion-ronda-activa" class="tarjeta__titulo" style="margin-bottom: 0;">Ronda en curso</h2>
               </div>
-              <button type="submit" class="btn btn--secundario btn--ancho">
-                Validar código manualmente
-              </button>
-            </form>
-          </details>
-        </div>
-
-        <!-- Bloque post-escaneo: confirmación del punto + novedad/foto + Siguiente punto / Terminar ronda -->
-        <div id="bloque-post-escaneo" hidden>
-          <div id="resultado-validacion-qr" class="caja-validacion caja-validacion--exito" role="status"></div>
-
-          <p id="estado-gps-marcaje" class="texto-micro" style="margin-bottom: 12px;"></p>
-
-          <div id="aviso-ronda-completa" class="caja-validacion caja-validacion--exito" hidden>
-            <strong>¡Ronda completa!</strong> Escaneaste todos los puntos establecidos. Agrega novedad o fotografía de este último punto si corresponde y presiona <strong>Terminar ronda</strong>.
-          </div>
-
-          <form id="form-confirmar-marcaje">
-            <p id="aviso-foto-requerida" class="etiqueta etiqueta--ambar" style="margin-bottom: 10px;" hidden>
-              Este punto requiere fotografía obligatoria
-            </p>
-
-            <div class="campo">
-              <label for="input-observacion-marcaje" class="campo__etiqueta">
-                Novedad u observación del punto (opcional)
-              </label>
-              <textarea
-                id="input-observacion-marcaje"
-                class="campo__textarea"
-                placeholder="Ej. Puerta sin seguro, luminaria apagada o sin novedades."
-                maxlength="300"
-              ></textarea>
+              <span id="etiqueta-estado-ronda-activa" class="etiqueta etiqueta--exito">Activa</span>
             </div>
 
-            <div class="campo">
-              <label for="input-foto-marcaje" class="campo__etiqueta">
-                Fotografía del punto (compresión automática máx. 800px)
-              </label>
-              <input
-                type="file"
-                id="input-foto-marcaje"
-                class="campo__archivo"
-                accept="image/*"
-                capture="environment"
-              >
-              <p id="meta-foto-marcaje" class="texto-micro"></p>
-              <img id="preview-foto-marcaje" class="preview-foto" alt="Vista previa de evidencia" hidden>
-            </div>
-
-            <div class="bloque-novedad-punto">
-              <label class="check-tactil" for="check-es-novedad-punto">
-                <input type="checkbox" id="check-es-novedad-punto">
-                <span>Registrar también como novedad de ronda</span>
-              </label>
-
-              <div id="campos-extra-novedad-punto" class="campos-extra-novedad" hidden>
-                <div class="campo" style="margin-bottom: 10px;">
-                  <label for="select-categoria-punto" class="campo__etiqueta">Categoría</label>
-                  <select id="select-categoria-punto" class="campo__select">
-                    <option value="INCIDENCIA_OPERATIVA">Incidencia operativa</option>
-                    <option value="ACCESO_NO_AUTORIZADO">Acceso no autorizado</option>
-                    <option value="DANO_INFRAESTRUCTURA">Daño a infraestructura</option>
-                    <option value="FALLA_ILUMINACION">Falla de iluminación / cierre</option>
-                    <option value="EMERGENCIA_SEGURIDAD">Emergencia de seguridad</option>
-                  </select>
-                </div>
-                <div class="campo" style="margin-bottom: 0;">
-                  <label for="select-severidad-punto" class="campo__etiqueta">Severidad</label>
-                  <select id="select-severidad-punto" class="campo__select">
-                    <option value="BAJA">Baja</option>
-                    <option value="MEDIA" selected>Media</option>
-                    <option value="ALTA">Alta (alerta prioritaria)</option>
-                    <option value="CRITICA">Crítica (alerta inmediata)</option>
-                  </select>
-                </div>
+            <!-- Barra de progreso de la ronda en curso -->
+            <div id="bloque-progreso-ronda" class="bloque-progreso-ronda">
+              <div class="fila-espaciada">
+                <span class="texto-micro">Progreso de puntos marcados</span>
+                <strong id="texto-progreso-ronda" class="texto-micro">0 / 0</strong>
+              </div>
+              <div class="barra-progreso-ronda" aria-hidden="true">
+                <div id="barra-progreso-ronda-relleno" class="barra-progreso-ronda__relleno" style="width: 0%;"></div>
               </div>
             </div>
 
             <div class="acciones-ronda-principal" style="margin-top: 14px;">
               <button
-                type="submit"
-                id="btn-siguiente-punto"
+                type="button"
+                id="btn-ir-escanear"
                 class="btn btn--primario btn--ancho"
               >
-                Siguiente punto →
+                Escanear Punto QR
               </button>
               <button
                 type="button"
-                id="btn-terminar-ronda-paso"
-                class="btn btn--exito btn--ancho"
-                hidden
+                id="btn-finalizar-ronda"
+                class="btn btn--peligro btn--ancho"
               >
-                ✓ Terminar ronda
+                ■ Terminar ronda
               </button>
             </div>
+          </div>
+
+          <div class="tarjeta">
+            <h2 class="tarjeta__titulo">Puntos de Control de la Ronda</h2>
+            <div id="lista-puntos-control" class="lista-tarjetas">
+              <p class="estado-vacio">Cargando puntos de control...</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VISTA 2: ESCÁNER QR Y FLUJO PASO A PASO DE MARCAJE OFFLINE -->
+      <section data-panel="escanear" aria-label="Escáner QR de puntos de control" hidden>
+        <div class="tarjeta">
+          <div class="fila-espaciada" style="margin-bottom: 10px;">
+            <div>
+              <span id="subtitulo-escaner-ronda" class="texto-micro">Escáner paso a paso</span>
+              <h2 id="titulo-escaner-ronda" class="tarjeta__titulo" style="margin-bottom: 0;">Escáner QR Offline</h2>
+            </div>
+            <span id="badge-progreso-escaner" class="etiqueta etiqueta--neutro" hidden>0 / 0 pts</span>
+          </div>
+
+          <!-- Bloque de cámara: visible al iniciar ronda y al pulsar "Siguiente punto"; oculto tras escanear -->
+          <div id="bloque-camara-qr">
+            <p class="texto-secundario" style="margin-bottom: 12px;">
+              Apunta la cámara trasera al código QR firmado del punto de control. La validación SHA-256 funciona sin internet.
+            </p>
+
+            <div id="visor-lector-qr" class="visor-qr" aria-label="Visor de cámara QR"></div>
+
+            <button
+              type="button"
+              id="btn-toggle-camara"
+              class="btn btn--secundario btn--ancho"
+            >
+              Iniciar cámara QR
+            </button>
+
+            <div id="error-validacion-qr" class="caja-validacion caja-validacion--error" role="alert" hidden></div>
+
+            <!-- Contingencia en caso de cámara no disponible -->
+            <details class="detalles-contingencia">
+              <summary>Ingreso de contingencia (si la cámara falla)</summary>
+              <form id="form-qr-manual">
+                <div class="campo">
+                  <label for="input-qr-manual" class="campo__etiqueta">Token QR firmado</label>
+                  <input
+                    type="text"
+                    id="input-qr-manual"
+                    class="campo__entrada"
+                    placeholder="empresa|instalacion|punto|firma"
+                    autocomplete="off"
+                  >
+                </div>
+                <button type="submit" class="btn btn--secundario btn--ancho">
+                  Validar código manualmente
+                </button>
+              </form>
+            </details>
+          </div>
+
+          <!-- Bloque post-escaneo: confirmación del punto + novedad/foto + Siguiente punto / Terminar ronda -->
+          <div id="bloque-post-escaneo" hidden>
+            <div id="resultado-validacion-qr" class="caja-validacion caja-validacion--exito" role="status"></div>
+
+            <p id="estado-gps-marcaje" class="texto-micro" style="margin-bottom: 12px;"></p>
+
+            <div id="aviso-ronda-completa" class="caja-validacion caja-validacion--exito" hidden>
+              <strong>¡Ronda completa!</strong> Escaneaste todos los puntos establecidos. Agrega novedad o fotografía de este último punto si corresponde y presiona <strong>Terminar ronda</strong>.
+            </div>
+
+            <form id="form-confirmar-marcaje">
+              <p id="aviso-foto-requerida" class="etiqueta etiqueta--ambar" style="margin-bottom: 10px;" hidden>
+                Este punto requiere fotografía obligatoria
+              </p>
+
+              <div class="campo">
+                <label for="input-observacion-marcaje" class="campo__etiqueta">
+                  Novedad u observación del punto (opcional)
+                </label>
+                <textarea
+                  id="input-observacion-marcaje"
+                  class="campo__textarea"
+                  placeholder="Ej. Puerta sin seguro, luminaria apagada o sin novedades."
+                  maxlength="300"
+                ></textarea>
+              </div>
+
+              <div class="campo">
+                <label for="input-foto-marcaje" class="campo__etiqueta">
+                  Fotografía del punto (compresión automática máx. 800px)
+                </label>
+                <input
+                  type="file"
+                  id="input-foto-marcaje"
+                  class="campo__archivo"
+                  accept="image/*"
+                  capture="environment"
+                >
+                <p id="meta-foto-marcaje" class="texto-micro"></p>
+                <img id="preview-foto-marcaje" class="preview-foto" alt="Vista previa de evidencia" hidden>
+              </div>
+
+              <div class="bloque-novedad-punto">
+                <label class="check-tactil" for="check-es-novedad-punto">
+                  <input type="checkbox" id="check-es-novedad-punto">
+                  <span>Registrar también como novedad de ronda</span>
+                </label>
+
+                <div id="campos-extra-novedad-punto" class="campos-extra-novedad" hidden>
+                  <div class="campo" style="margin-bottom: 10px;">
+                    <label for="select-categoria-punto" class="campo__etiqueta">Categoría</label>
+                    <select id="select-categoria-punto" class="campo__select">
+                      <option value="INCIDENCIA_OPERATIVA">Incidencia operativa</option>
+                      <option value="ACCESO_NO_AUTORIZADO">Acceso no autorizado</option>
+                      <option value="DANO_INFRAESTRUCTURA">Daño a infraestructura</option>
+                      <option value="FALLA_ILUMINACION">Falla de iluminación / cierre</option>
+                      <option value="EMERGENCIA_SEGURIDAD">Emergencia de seguridad</option>
+                    </select>
+                  </div>
+                  <div class="campo" style="margin-bottom: 0;">
+                    <label for="select-severidad-punto" class="campo__etiqueta">Severidad</label>
+                    <select id="select-severidad-punto" class="campo__select">
+                      <option value="BAJA">Baja</option>
+                      <option value="MEDIA" selected>Media</option>
+                      <option value="ALTA">Alta (alerta prioritaria)</option>
+                      <option value="CRITICA">Crítica (alerta inmediata)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="acciones-ronda-principal" style="margin-top: 14px;">
+                <button
+                  type="submit"
+                  id="btn-siguiente-punto"
+                  class="btn btn--primario btn--ancho"
+                >
+                  Siguiente punto →
+                </button>
+                <button
+                  type="button"
+                  id="btn-terminar-ronda-paso"
+                  class="btn btn--exito btn--ancho"
+                  hidden
+                >
+                  ✓ Terminar ronda
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- VISTA 3: REPORTE DE NOVEDAD CON FOTO COMPRIMIDA -->
+      <section data-panel="novedad" aria-label="Reportar novedad de ronda" hidden>
+        <div class="tarjeta">
+          <h2 class="tarjeta__titulo">Reportar Novedad en Terreno</h2>
+          <form id="form-novedad">
+            <div class="campo">
+              <label for="select-novedad-categoria" class="campo__etiqueta">Categoría</label>
+              <select id="select-novedad-categoria" class="campo__select">
+                <option value="INCIDENCIA_OPERATIVA">Incidencia operativa</option>
+                <option value="ACCESO_NO_AUTORIZADO">Acceso no autorizado</option>
+                <option value="DANO_INFRAESTRUCTURA">Daño a infraestructura</option>
+                <option value="FALLA_ILUMINACION">Falla de iluminación / cierre</option>
+                <option value="EMERGENCIA_SEGURIDAD">Emergencia de seguridad</option>
+              </select>
+            </div>
+
+            <div class="campo">
+              <label for="select-novedad-severidad" class="campo__etiqueta">Severidad</label>
+              <select id="select-novedad-severidad" class="campo__select">
+                <option value="BAJA">Baja</option>
+                <option value="MEDIA" selected>Media</option>
+                <option value="ALTA">Alta (alerta prioritaria)</option>
+                <option value="CRITICA">Crítica (alerta inmediata)</option>
+              </select>
+            </div>
+
+            <div class="campo">
+              <label for="input-novedad-titulo" class="campo__etiqueta">Título breve</label>
+              <input
+                type="text"
+                id="input-novedad-titulo"
+                class="campo__entrada"
+                placeholder="Ej. Portón norte sin seguro"
+                maxlength="120"
+                required
+              >
+            </div>
+
+            <div class="campo">
+              <label for="input-novedad-descripcion" class="campo__etiqueta">Descripción detallada</label>
+              <textarea
+                id="input-novedad-descripcion"
+                class="campo__textarea"
+                placeholder="Describe qué ocurrió, ubicación exacta y acción tomada."
+                maxlength="1000"
+                required
+              ></textarea>
+            </div>
+
+            <div class="campo">
+              <label for="input-foto-novedad" class="campo__etiqueta">
+                Fotografía de respaldo (compresión máx. 800px JPEG)
+              </label>
+              <input
+                type="file"
+                id="input-foto-novedad"
+                class="campo__archivo"
+                accept="image/*"
+                capture="environment"
+              >
+              <p id="meta-foto-novedad" class="texto-micro"></p>
+              <img id="preview-foto-novedad" class="preview-foto" alt="Vista previa de novedad" hidden>
+            </div>
+
+            <button type="submit" class="btn btn--primario btn--ancho">
+              Guardar Novedad
+            </button>
           </form>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- VISTA 3: REPORTE DE NOVEDAD CON FOTO COMPRIMIDA -->
-    <section data-panel="novedad" aria-label="Reportar novedad de ronda" hidden>
-      <div class="tarjeta">
-        <h2 class="tarjeta__titulo">Reportar Novedad en Terreno</h2>
-        <form id="form-novedad">
-          <div class="campo">
-            <label for="select-novedad-categoria" class="campo__etiqueta">Categoría</label>
-            <select id="select-novedad-categoria" class="campo__select">
-              <option value="INCIDENCIA_OPERATIVA">Incidencia operativa</option>
-              <option value="ACCESO_NO_AUTORIZADO">Acceso no autorizado</option>
-              <option value="DANO_INFRAESTRUCTURA">Daño a infraestructura</option>
-              <option value="FALLA_ILUMINACION">Falla de iluminación / cierre</option>
-              <option value="EMERGENCIA_SEGURIDAD">Emergencia de seguridad</option>
-            </select>
+      <!-- VISTA 4: COLA OFFLINE E HISTORIAL LOCAL -->
+      <section data-panel="cola" aria-label="Cola de sincronización e historial" hidden>
+        <div class="tarjeta">
+          <h2 class="tarjeta__titulo">Pendientes de Sincronización</h2>
+          <div id="lista-cola-pendientes" class="lista-tarjetas">
+            <p class="estado-vacio">Sin registros pendientes.</p>
           </div>
-
-          <div class="campo">
-            <label for="select-novedad-severidad" class="campo__etiqueta">Severidad</label>
-            <select id="select-novedad-severidad" class="campo__select">
-              <option value="BAJA">Baja</option>
-              <option value="MEDIA" selected>Media</option>
-              <option value="ALTA">Alta (alerta prioritaria)</option>
-              <option value="CRITICA">Crítica (alerta inmediata)</option>
-            </select>
-          </div>
-
-          <div class="campo">
-            <label for="input-novedad-titulo" class="campo__etiqueta">Título breve</label>
-            <input
-              type="text"
-              id="input-novedad-titulo"
-              class="campo__entrada"
-              placeholder="Ej. Portón norte sin seguro"
-              maxlength="120"
-              required
-            >
-          </div>
-
-          <div class="campo">
-            <label for="input-novedad-descripcion" class="campo__etiqueta">Descripción detallada</label>
-            <textarea
-              id="input-novedad-descripcion"
-              class="campo__textarea"
-              placeholder="Describe qué ocurrió, ubicación exacta y acción tomada."
-              maxlength="1000"
-              required
-            ></textarea>
-          </div>
-
-          <div class="campo">
-            <label for="input-foto-novedad" class="campo__etiqueta">
-              Fotografía de respaldo (compresión máx. 800px JPEG)
-            </label>
-            <input
-              type="file"
-              id="input-foto-novedad"
-              class="campo__archivo"
-              accept="image/*"
-              capture="environment"
-            >
-            <p id="meta-foto-novedad" class="texto-micro"></p>
-            <img id="preview-foto-novedad" class="preview-foto" alt="Vista previa de novedad" hidden>
-          </div>
-
-          <button type="submit" class="btn btn--primario btn--ancho">
-            Guardar Novedad
-          </button>
-        </form>
-      </div>
-    </section>
-
-    <!-- VISTA 4: COLA OFFLINE E HISTORIAL LOCAL -->
-    <section data-panel="cola" aria-label="Cola de sincronización e historial" hidden>
-      <div class="tarjeta">
-        <h2 class="tarjeta__titulo">Pendientes de Sincronización</h2>
-        <div id="lista-cola-pendientes" class="lista-tarjetas">
-          <p class="estado-vacio">Sin registros pendientes.</p>
         </div>
+
+        <div class="tarjeta">
+          <h2 class="tarjeta__titulo">Actividad Reciente en Dispositivo</h2>
+          <div id="lista-historial-reciente" class="lista-tarjetas">
+            <p class="estado-vacio">Sin actividad registrada aún.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Navegación inferior táctil -->
+    <nav class="barra-tabs" role="tablist" aria-label="Navegación principal del guardia">
+      <button
+        type="button"
+        class="tab-inferior__btn tab-inferior__btn--activo"
+        role="tab"
+        aria-selected="true"
+        data-tab="ronda"
+      >
+        <span class="tab-inferior__icono" aria-hidden="true">&#9776;</span>
+        <span>Ronda</span>
+      </button>
+
+      <button
+        type="button"
+        class="tab-inferior__btn"
+        role="tab"
+        aria-selected="false"
+        data-tab="escanear"
+      >
+        <span class="tab-inferior__icono" aria-hidden="true">&#9635;</span>
+        <span>Escanear</span>
+      </button>
+
+      <button
+        type="button"
+        class="tab-inferior__btn"
+        role="tab"
+        aria-selected="false"
+        data-tab="novedad"
+      >
+        <span class="tab-inferior__icono" aria-hidden="true">&#9888;</span>
+        <span>Novedad</span>
+      </button>
+
+      <button
+        type="button"
+        class="tab-inferior__btn"
+        role="tab"
+        aria-selected="false"
+        data-tab="cola"
+      >
+        <span class="tab-inferior__icono" aria-hidden="true">&#8635;</span>
+        <span>Cola</span>
+        <span id="contador-cola-tab" class="tab-inferior__contador" hidden>0</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL TECLADO NUMÉRICO TÁCTIL DE PIN (4 DÍGITOS) 100% OFFLINE -->
+  <div
+    id="modal-pin-guardia"
+    class="modal-pin"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="titulo-modal-pin"
+    hidden
+  >
+    <div class="modal-pin__tarjeta">
+      <div class="modal-pin__cabecera">
+        <span id="pin-subtitulo-instalacion" class="pwa-login-chip">Instalación</span>
+        <h2 id="titulo-modal-pin" class="modal-pin__titulo">Ingresa tu PIN de ronda</h2>
+        <p class="modal-pin__ayuda">Código personal de 4 dígitos (funciona sin conexión)</p>
       </div>
 
-      <div class="tarjeta">
-        <h2 class="tarjeta__titulo">Actividad Reciente en Dispositivo</h2>
-        <div id="lista-historial-reciente" class="lista-tarjetas">
-          <p class="estado-vacio">Sin actividad registrada aún.</p>
-        </div>
+      <div id="pin-indicadores" class="pin-indicadores" aria-label="Dígitos ingresados">
+        <span class="pin-punto" data-pin-slot="0" aria-hidden="true"></span>
+        <span class="pin-punto" data-pin-slot="1" aria-hidden="true"></span>
+        <span class="pin-punto" data-pin-slot="2" aria-hidden="true"></span>
+        <span class="pin-punto" data-pin-slot="3" aria-hidden="true"></span>
       </div>
-    </section>
-  </main>
+
+      <p id="error-pin-guardia" class="modal-pin__error" role="alert" hidden></p>
+
+      <div class="teclado-pin" role="group" aria-label="Teclado numérico de PIN">
+        <button type="button" class="tecla-pin" data-pin-digito="1">1</button>
+        <button type="button" class="tecla-pin" data-pin-digito="2">2</button>
+        <button type="button" class="tecla-pin" data-pin-digito="3">3</button>
+        <button type="button" class="tecla-pin" data-pin-digito="4">4</button>
+        <button type="button" class="tecla-pin" data-pin-digito="5">5</button>
+        <button type="button" class="tecla-pin" data-pin-digito="6">6</button>
+        <button type="button" class="tecla-pin" data-pin-digito="7">7</button>
+        <button type="button" class="tecla-pin" data-pin-digito="8">8</button>
+        <button type="button" class="tecla-pin" data-pin-digito="9">9</button>
+        <button type="button" id="btn-pin-cancelar" class="tecla-pin tecla-pin--accion">Cancelar</button>
+        <button type="button" class="tecla-pin" data-pin-digito="0">0</button>
+        <button type="button" id="btn-pin-borrar" class="tecla-pin tecla-pin--accion" aria-label="Borrar último dígito">⌫</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OVERLAY DE BIENVENIDA BREVE TRAS VALIDAR PIN (~1.2s) -->
+  <div id="overlay-bienvenida-guardia" class="overlay-bienvenida" role="status" aria-live="polite" hidden>
+    <div class="overlay-bienvenida__tarjeta">
+      <div class="overlay-bienvenida__icono" aria-hidden="true">✓</div>
+      <p id="bienvenida-guardia-texto" class="overlay-bienvenida__texto">
+        Hola — Iniciando ronda...
+      </p>
+    </div>
+  </div>
 
   <!-- Notificaciones flotantes -->
   <div id="zona-notificaciones" class="zona-notificaciones" aria-live="polite"></div>
 
-  <!-- Navegación inferior táctil -->
-  <nav class="barra-tabs" role="tablist" aria-label="Navegación principal del guardia">
-    <button
-      type="button"
-      class="tab-inferior__btn tab-inferior__btn--activo"
-      role="tab"
-      aria-selected="true"
-      data-tab="ronda"
-    >
-      <span class="tab-inferior__icono" aria-hidden="true">&#9776;</span>
-      <span>Ronda</span>
-    </button>
-
-    <button
-      type="button"
-      class="tab-inferior__btn"
-      role="tab"
-      aria-selected="false"
-      data-tab="escanear"
-    >
-      <span class="tab-inferior__icono" aria-hidden="true">&#9635;</span>
-      <span>Escanear</span>
-    </button>
-
-    <button
-      type="button"
-      class="tab-inferior__btn"
-      role="tab"
-      aria-selected="false"
-      data-tab="novedad"
-    >
-      <span class="tab-inferior__icono" aria-hidden="true">&#9888;</span>
-      <span>Novedad</span>
-    </button>
-
-    <button
-      type="button"
-      class="tab-inferior__btn"
-      role="tab"
-      aria-selected="false"
-      data-tab="cola"
-    >
-      <span class="tab-inferior__icono" aria-hidden="true">&#8635;</span>
-      <span>Cola</span>
-      <span id="contador-cola-tab" class="tab-inferior__contador" hidden>0</span>
-    </button>
-  </nav>
-
   <!-- Librería ligera html5-qrcode (cacheada por sw.js tras primera carga) -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <!-- Orquestador ES6 modular Offline-First -->
-  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=9"></script>
+  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=10"></script>
 </body>
 </html>

@@ -1,0 +1,102 @@
+{% if dispositivos %}
+<div class="tabla-contenedor">
+  <table class="tabla-centriq">
+    <thead>
+      <tr>
+        <th>Instalación</th>
+        <th>Dispositivo</th>
+        <th>Estado</th>
+        <th>Vinculación</th>
+        <th>Último uso</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for dispositivo in dispositivos %}
+      <tr>
+        <td>
+          <div class="celda-principal">{{ dispositivo.instalacion.nombre }}</div>
+          <div class="celda-secundaria texto-mono">{{ dispositivo.instalacion.codigo }}</div>
+        </td>
+        <td>
+          <div class="celda-principal">{{ dispositivo.nombre_dispositivo|default:"Dispositivo sin nombre" }}</div>
+          {% if dispositivo.token_prefijo %}
+          <div class="celda-secundaria texto-mono">Token: {{ dispositivo.token_prefijo }}…</div>
+          {% else %}
+          <div class="celda-secundaria">Esperando escaneo o ingreso de código</div>
+          {% endif %}
+        </td>
+        <td>
+          {% if not dispositivo.activo or dispositivo.revocado_en %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>Revocado</span>
+          {% elif dispositivo.vinculado_en %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>Activo</span>
+          {% else %}
+            <span class="badge badge--alerta"><span class="badge__punto"></span>Pendiente de vincular</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if dispositivo.vinculado_en %}
+            <div class="celda-principal texto-mono">{{ dispositivo.vinculado_en|date:"d/m/Y H:i" }}</div>
+            <div class="celda-secundaria">Vinculado</div>
+          {% else %}
+            <div class="celda-principal">Sin vincular</div>
+            {% if dispositivo.codigo_vinculacion_expira_en %}
+            <div class="celda-secundaria">Expira {{ dispositivo.codigo_vinculacion_expira_en|date:"d/m/Y H:i" }}</div>
+            {% endif %}
+          {% endif %}
+        </td>
+        <td>
+          {% if dispositivo.ultimo_uso_en %}
+            <span class="celda-principal texto-mono">{{ dispositivo.ultimo_uso_en|date:"d/m/Y H:i" }}</span>
+          {% else %}
+            <span class="celda-secundaria">Sin actividad</span>
+          {% endif %}
+        </td>
+        <td>
+          <div class="acciones-fila">
+            {% if dispositivo.activo and not dispositivo.revocado_en %}
+            <button
+              type="button"
+              class="btn btn-sm btn-peligro-contorno"
+              hx-post="/panel/gestion/dispositivos/{{ dispositivo.id }}/revocar/"
+              hx-target="#contenedor-tabla-dispositivos"
+              hx-swap="innerHTML"
+              hx-indicator="#indicador-gestion"
+              data-confirmar-titulo="¿Revocar dispositivo?"
+              data-confirmar-texto="El dispositivo «{{ dispositivo.nombre_dispositivo|default:'Sin nombre' }}» de {{ dispositivo.instalacion.nombre }} perderá acceso inmediato y no podrá sincronizar rondas."
+              data-confirmar-boton="Sí, revocar"
+              data-confirmar-tipo="peligro"
+              data-confirmar-icono="warning"
+            >
+              Revocar
+            </button>
+            {% else %}
+            <span class="celda-secundaria">
+              Revocado{% if dispositivo.revocado_en %} ({{ dispositivo.revocado_en|date:"d/m/Y H:i" }}){% endif %}
+            </span>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="estado-vacio">
+  <div class="estado-vacio__icono" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
+    </svg>
+  </div>
+  <div class="estado-vacio__titulo">No hay dispositivos registrados</div>
+  <p class="estado-vacio__texto">
+    Selecciona una instalación en el formulario superior y genera un <strong>código de vinculación</strong> para habilitar el teléfono en terreno.
+  </p>
+</div>
+{% endif %}
+
+{% if request.META.HTTP_HX_REQUEST and not filtro_instalacion %}
+<span id="contador-tab-dispositivos" class="tab-superadmin__contador" hx-swap-oob="true">{{ dispositivos|length }}</span>
+{% endif %}

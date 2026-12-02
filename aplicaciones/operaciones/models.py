@@ -5,6 +5,7 @@ from datetime import time
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from aplicaciones.comun.modelos_base import ModeloBaseEmpresa
 from aplicaciones.comun.seguridad_qr import (
@@ -290,3 +291,136 @@ class Turno(ModeloBaseEmpresa):
 
     def __str__(self) -> str:
         return f"Turno {self.instalacion.nombre} — {self.guardia.username} ({self.get_estado_display()})"
+
+
+class DispositivoInstalacion(ModeloBaseEmpresa):
+    """Dispositivo móvil vinculado a una instalación específica para operación Offline-First con PIN."""
+
+    instalacion = models.ForeignKey(
+        Instalacion,
+        on_delete=models.PROTECT,
+        related_name="dispositivos",
+        verbose_name="Instalación",
+    )
+    nombre_dispositivo = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        verbose_name="Nombre del dispositivo",
+    )
+    token_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name="Hash SHA-256 del token de dispositivo",
+    )
+    token_prefijo = models.CharField(
+        max_length=12,
+        blank=True,
+        default="",
+        verbose_name="Prefijo visible del token",
+    )
+    codigo_vinculacion_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        verbose_name="Hash SHA-256 del código de vinculación",
+    )
+    codigo_vinculacion_expira_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Expiración del código de vinculación",
+    )
+    vinculado_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Vinculado en",
+    )
+    activo = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Dispositivo activo",
+    )
+    revocado_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Revocado en",
+    )
+    ultimo_uso_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Último uso",
+    )
+    creado_por = models.ForeignKey(
+        "cuentas.Usuario",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dispositivos_creados",
+        verbose_name="Creado por",
+    )
+    revocado_por = models.ForeignKey(
+        "cuentas.Usuario",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dispositivos_revocados",
+        verbose_name="Revocado por",
+    )
+
+    class Meta:
+        db_table = "operaciones_dispositivo_instalacion"
+        verbose_name = "Dispositivo de Instalación"
+        verbose_name_plural = "Dispositivos de Instalación"
+        ordering = ["-creado_en"]
+        indexes = [
+            models.Index(
+                fields=["empresa", "instalacion", "activo"],
+                name="idx_disp_emp_inst_act",
+            ),
+            models.Index(
+                fields=["empresa", "-creado_en"],
+                name="idx_disp_emp_creado",
+            ),
+        ]
+
+    @property
+    def estado_operativo(self) -> str:
+        """Devuelve el estado legible del ciclo de vida del dispositivo."""
+        if not self.activo or self.revocado_en is not None:
+            return "REVOCADO"
+        if self.vinculado_en is not None and self.token_hash:
+            return "ACTIVO"
+        if (
+            self.codigo_vinculacion_expira_en is not None
+            and timezone.now() > self.codigo_vinculacion_expira_en
+        ):
+            return "EXPIRADO"
+        return "PENDIENTE"
+
+    @property
+    def esta_vinculado(self) -> bool:
+        """Indica si el dispositivo ya completó la vinculación y posee token activo."""
+        return bool(self.activo and self.revocado_en is None and self.vinculado_en and self.token_hash)
+
+    def clean(self) -> None:
+        super().clean()
+        if (
+            self.instalacion_id
+            and self.empresa_id
+            and self.instalacion.empresa_id != self.empresa_id
+        ):
+            raise ValidationError(
+                {
+                    "instalacion": (
+                        "La instalación debe pertenecer a la misma empresa del dispositivo."
+                    )
+                }
+            )
+
+    def __str__(self) -> str:
+        etiqueta = self.nombre_dispositivo or f"Dispositivo {str(self.id)[:8]}"
+        return f"{etiqueta} — {self.instalacion.nombre} ({self.estado_operativo})"

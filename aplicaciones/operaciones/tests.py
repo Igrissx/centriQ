@@ -479,3 +479,209 @@ class GestionEmpresaOperativaTests(TestCase):
             },
         )
         self.assertEqual(resp_cross.status_code, 403)
+
+
+class ModoDispositivoYPinOperacionesTests(TestCase):
+    """Valida derivación/unicidad de PIN por empresa y gestión de DispositivoInstalacion."""
+
+    def setUp(self) -> None:
+        hoy = timezone.localdate()
+        self.plan = PlanSuscripcion.objects.create(
+            codigo="EMPRESARIAL_PIN",
+            nombre="Plan Empresarial",
+            max_instalaciones=10,
+            max_puntos_control=100,
+            max_guardias=20,
+        )
+        self.empresa_a = Empresa.objects.create(
+            razon_social="Vigilancia Pin Alfa SpA",
+            rut_identificador="76.950.001-1",
+            correo_contacto="pin@alfa.cl",
+        )
+        self.empresa_b = Empresa.objects.create(
+            razon_social="Vigilancia Pin Beta SpA",
+            rut_identificador="76.950.002-2",
+            correo_contacto="pin@beta.cl",
+        )
+        ContratoEmpresa.objects.create(
+            empresa=self.empresa_a,
+            plan=self.plan,
+            estado=ContratoEmpresa.Estado.ACTIVO,
+            fecha_inicio=hoy - timedelta(days=5),
+            fecha_vencimiento=hoy + timedelta(days=60),
+        )
+        ContratoEmpresa.objects.create(
+            empresa=self.empresa_b,
+            plan=self.plan,
+            estado=ContratoEmpresa.Estado.ACTIVO,
+            fecha_inicio=hoy - timedelta(days=5),
+            fecha_vencimiento=hoy + timedelta(days=60),
+        )
+        self.admin_a = Usuario.objects.create_user(
+            username="admin_pin_a",
+            password="PasswordSegura123!",
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.ADMINISTRADOR_EMPRESA,
+        )
+        self.admin_b = Usuario.objects.create_user(
+            username="admin_pin_b",
+            password="PasswordSegura123!",
+            empresa=self.empresa_b,
+            rol=Usuario.Rol.ADMINISTRADOR_EMPRESA,
+        )
+        self.inst_a = Instalacion.objects.create(
+            empresa=self.empresa_a, codigo="PIN-A1", nombre="Torre Alfa"
+        )
+        self.inst_b = Instalacion.objects.create(
+            empresa=self.empresa_b, codigo="PIN-B1", nombre="Torre Beta"
+        )
+
+    def test_pin_derivado_de_rut_sin_password_y_colision_por_empresa(self) -> None:
+        from aplicaciones.operaciones.servicios import (
+            crear_personal_empresa,
+            editar_personal_empresa,
+        )
+
+        # 1. Crear guardia sin password y sin pin_ronda explícito -> deriva 1845 del RUT
+        g1 = crear_personal_empresa(
+            self.empresa_a,
+            username="guardia_rut_1",
+            password="",
+            rol=Usuario.Rol.GUARDIA,
+            first_name="Carlos",
+            last_name="Soto",
+            rut_documento="18.456.789-K",
+            actor=self.admin_a,
+        )
+        self.assertEqual(g1.pin_ronda, "1845")
+        self.assertFalse(g1.has_usable_password())
+
+        # 2. Colisión de PIN en la misma empresa -> ValidationError con nombre del otro guardia
+        with self.assertRaises(ValidationError) as ctx:
+            crear_personal_empresa(
+                self.empresa_a,
+                username="guardia_rut_2",
+                password="",
+                rol=Usuario.Rol.GUARDIA,
+                first_name="Pedro",
+                last_name="Rojas",
+                rut_documento="18.459.111-2",
+                actor=self.admin_a,
+            )
+        self.assertIn("1845", ctx.exception.messages[0])
+        self.assertIn("Carlos Soto", ctx.exception.messages[0])
+
+        # 3. Mismo PIN permitido en otra empresa (aislamiento multi-tenant)
+        g_b = crear_personal_empresa(
+            self.empresa_b,
+            username="guardia_beta_1",
+            password="",
+            rol=Usuario.Rol.GUARDIA,
+            first_name="Ana",
+            last_name="Paz",
+            rut_documento="18.450.000-1",
+            actor=self.admin_b,
+        )
+        self.assertEqual(g_b.pin_ronda, "1845")
+
+        # 4. Crear segundo guardia en empresa A con PIN manual distinto -> OK
+        g2 = crear_personal_empresa(
+            self.empresa_a,
+            username="guardia_rut_2",
+            password="",
+            rol=Usuario.Rol.GUARDIA,
+            first_name="Pedro",
+            last_name="Rojas",
+            rut_documento="18.459.111-2",
+            pin_ronda="9012",
+            actor=self.admin_a,
+        )
+        self.assertEqual(g2.pin_ronda, "9012")
+
+        # 5. Editar g2 intentando usar el PIN de g1 -> ValidationError
+        with self.assertRaises(ValidationError):
+            editar_personal_empresa(
+                self.empresa_a,
+                usuario_id=g2.id,
+                first_name="Pedro",
+                last_name="Rojas",
+                rol=Usuario.Rol.GUARDIA,
+                rut_documento="18.459.111-2",
+                pin_ronda="1845",
+                telefono="",
+                email="",
+                is_active=True,
+                actor=self.admin_a,
+            )
+
+        # 6. Desactivar g1 libera el PIN 1845 para g2
+        editar_personal_empresa(
+            self.empresa_a,
+            usuario_id=g1.id,
+            first_name="Carlos",
+            last_name="Soto",
+            rol=Usuario.Rol.GUARDIA,
+            rut_documento="18.456.789-K",
+            pin_ronda="1845",
+            telefono="",
+            email="",
+            is_active=False,
+            actor=self.admin_a,
+        )
+        g2_actualizado = editar_personal_empresa(
+            self.empresa_a,
+            usuario_id=g2.id,
+            first_name="Pedro",
+            last_name="Rojas",
+            rol=Usuario.Rol.GUARDIA,
+            rut_documento="18.459.111-2",
+            pin_ronda="1845",
+            telefono="",
+            email="",
+            is_active=True,
+            actor=self.admin_a,
+        )
+        self.assertEqual(g2_actualizado.pin_ronda, "1845")
+
+    def test_crear_y_revocar_dispositivo_y_bloqueo_cross_tenant(self) -> None:
+        from aplicaciones.operaciones.servicios import (
+            crear_dispositivo_instalacion_empresa,
+            revocar_dispositivo_instalacion_empresa,
+        )
+
+        dispositivo, codigo = crear_dispositivo_instalacion_empresa(
+            self.empresa_a,
+            instalacion_id=self.inst_a.id,
+            nombre_dispositivo="Teléfono Portería Norte",
+            actor=self.admin_a,
+        )
+        self.assertEqual(len(codigo), 9)
+        self.assertEqual(codigo[4], "-")
+        self.assertEqual(dispositivo.estado_operativo, "PENDIENTE")
+        self.assertTrue(dispositivo.codigo_vinculacion_hash)
+        self.assertNotIn(codigo, dispositivo.codigo_vinculacion_hash)
+
+        # Cross-tenant: admin B no puede revocar dispositivo de empresa A
+        with self.assertRaises(PermissionDenied):
+            revocar_dispositivo_instalacion_empresa(
+                self.empresa_b,
+                dispositivo_id=dispositivo.id,
+                actor=self.admin_b,
+            )
+
+        revocado = revocar_dispositivo_instalacion_empresa(
+            self.empresa_a,
+            dispositivo_id=dispositivo.id,
+            actor=self.admin_a,
+        )
+        self.assertFalse(revocado.activo)
+        self.assertIsNotNone(revocado.revocado_en)
+        self.assertEqual(revocado.estado_operativo, "REVOCADO")
+        self.assertEqual(revocado.codigo_vinculacion_hash, "")
+        self.assertTrue(
+            AuditoriaAccion.objects.filter(
+                empresa=self.empresa_a,
+                accion="DISPOSITIVO_REVOCADO",
+                entidad_id=str(dispositivo.id),
+            ).exists()
+        )

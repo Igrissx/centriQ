@@ -18,6 +18,91 @@
   }
 
   /**
+   * Devuelve el <dialog open> superior si existe, para que SweetAlert2
+   * se monte dentro del top-layer del diálogo nativo y no quede oculto detrás.
+   */
+  function obtenerContenedorSwal() {
+    const dialogos = document.querySelectorAll("dialog[open]");
+    if (dialogos.length > 0) {
+      return dialogos[dialogos.length - 1];
+    }
+    return document.body;
+  }
+
+  function extraerMensajeServidor(xhr, fallback) {
+    if (!xhr) return fallback;
+    const textoCrudo = (xhr.responseText || "").trim();
+    if (!textoCrudo) return fallback;
+    if (textoCrudo.startsWith("{")) {
+      try {
+        const data = JSON.parse(textoCrudo);
+        if (typeof data.detail === "string" && data.detail.trim()) return data.detail.trim();
+        if (typeof data.error === "string" && data.error.trim()) return data.error.trim();
+        if (typeof data.mensaje === "string" && data.mensaje.trim()) return data.mensaje.trim();
+        if (typeof data.message === "string" && data.message.trim()) return data.message.trim();
+      } catch (_err) {
+        // continuar con fallback seguro
+      }
+    }
+    // Evitar mostrar documentos HTML completos en alertas
+    if (textoCrudo.startsWith("<")) {
+      return fallback;
+    }
+    return textoCrudo;
+  }
+
+  function esErrorDePin(mensaje) {
+    return /\bpin\b/i.test(String(mensaje || ""));
+  }
+
+  function enfocarCampoPinEnFormulario(elemento) {
+    if (!elemento) return;
+    const formulario = elemento.tagName === "FORM" ? elemento : elemento.closest && elemento.closest("form");
+    if (!formulario) return;
+    const campoPin = formulario.querySelector('input[name="pin_ronda"]');
+    if (campoPin && !campoPin.disabled) {
+      campoPin.focus();
+      if (typeof campoPin.select === "function") {
+        campoPin.select();
+      }
+    }
+  }
+
+  /**
+   * Muestra una alerta modal clara con SweetAlert2 (ideal para colisión de PIN o
+   * errores de validación 400/422) sin cerrar el formulario ni perder los datos.
+   */
+  function mostrarAlertaValidacion(opciones) {
+    const config = opciones || {};
+    const mensaje = config.texto || config.titulo || "Verifica los datos ingresados.";
+    const esColisionPin = config.esPin === true || esErrorDePin(mensaje);
+    const titulo =
+      config.tituloModal ||
+      (esColisionPin ? "PIN de ronda no disponible" : "No se pudo guardar");
+    const icono = config.icono || (esColisionPin ? "warning" : "error");
+    const elementoOrigen = config.elemento || null;
+
+    if (!tieneSwal()) {
+      window.alert(titulo + "\n\n" + mensaje);
+      if (esColisionPin) enfocarCampoPinEnFormulario(elementoOrigen);
+      return Promise.resolve();
+    }
+
+    return window.Swal.fire({
+      target: obtenerContenedorSwal(),
+      icon: icono,
+      title: titulo,
+      text: mensaje,
+      confirmButtonText: esColisionPin ? "Ingresar otro PIN" : "Entendido",
+      confirmButtonColor: COLORES_CENTRIQ.primario,
+    }).then(function () {
+      if (esColisionPin) {
+        enfocarCampoPinEnFormulario(elementoOrigen);
+      }
+    });
+  }
+
+  /**
    * Muestra una notificación tipo Toast en la esquina superior derecha.
    */
   function mostrarToast(opciones) {
@@ -35,7 +120,16 @@
       return;
     }
 
+    // No pisar un modal activo (ej. código de vinculación o colisión de PIN) con un toast
+    if (window.Swal.isVisible()) {
+      const popup = window.Swal.getPopup();
+      if (popup && !popup.classList.contains("swal2-toast")) {
+        return;
+      }
+    }
+
     const Toast = window.Swal.mixin({
+      target: obtenerContenedorSwal(),
       toast: true,
       position: "top-end",
       showConfirmButton: false,
@@ -72,6 +166,7 @@
     }
 
     const resultado = await window.Swal.fire({
+      target: obtenerContenedorSwal(),
       title: titulo,
       text: texto,
       icon: icono,
@@ -158,7 +253,18 @@
    *   HX-Trigger: {"centriq:toast": {"icono": "success", "titulo": "Contrato actualizado"}}
    */
   document.addEventListener("centriq:toast", function (evento) {
-    mostrarToast(evento.detail || {});
+    const detalle = evento.detail || {};
+    const icono = detalle.icono || detalle.icon || "success";
+    const mensaje = detalle.texto || detalle.text || detalle.titulo || detalle.title || "";
+    if (icono === "error" && esErrorDePin(mensaje)) {
+      mostrarAlertaValidacion({
+        texto: mensaje,
+        esPin: true,
+        elemento: evento.target || document.activeElement,
+      });
+      return;
+    }
+    mostrarToast(detalle);
   });
 
   /**
@@ -181,15 +287,59 @@
   document.addEventListener("htmx:responseError", function (evento) {
     const detalle = evento.detail || {};
     const xhr = detalle.xhr;
+    const elemento = detalle.elt || evento.target;
     let mensaje = "No se pudo completar la solicitud. Intenta nuevamente.";
 
     if (xhr) {
+      const hxTrigger = xhr.getResponseHeader && (xhr.getResponseHeader("HX-Trigger") || "");
+
+      if (xhr.status === 400 || xhr.status === 422) {
+        mensaje = extraerMensajeServidor(
+          xhr,
+          "Verifica los datos ingresados e intenta nuevamente."
+        );
+        const esPin = esErrorDePin(mensaje);
+        const exigeModal =
+          esPin ||
+          (elemento &&
+            typeof elemento.hasAttribute === "function" &&
+            elemento.hasAttribute("data-alerta-modal-error"));
+
+        if (exigeModal) {
+          mostrarAlertaValidacion({
+            texto: mensaje,
+            esPin: esPin,
+            elemento: elemento,
+          });
+          return;
+        }
+
+        // Si el backend ya despachó su propio toast vía HX-Trigger, no sobrescribirlo.
+        if (hxTrigger.includes("centriq:toast")) {
+          return;
+        }
+
+        mostrarToast({
+          icono: "error",
+          titulo: mensaje,
+          duracion: 5000,
+        });
+        return;
+      }
+
       if (xhr.status === 403) {
-        mensaje = "No tienes permisos o el contrato de la empresa está bloqueado.";
+        mensaje = extraerMensajeServidor(
+          xhr,
+          "No tienes permisos o el contrato de la empresa está bloqueado."
+        );
       } else if (xhr.status === 404) {
         mensaje = "El recurso solicitado no existe o no pertenece a tu empresa.";
       } else if (xhr.status >= 500) {
         mensaje = "Ocurrió un error interno en el servidor de CentriQ.";
+      }
+
+      if (hxTrigger.includes("centriq:toast")) {
+        return;
       }
     }
 
@@ -282,6 +432,7 @@
 
   window.CentriQAlertas = {
     mostrarToast: mostrarToast,
+    mostrarAlertaValidacion: mostrarAlertaValidacion,
     confirmarAccionCritica: confirmarAccionCritica,
     mostrarEvidenciaFotografica: mostrarEvidenciaFotografica,
   };

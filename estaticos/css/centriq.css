@@ -2485,3 +2485,166 @@ dialog.modal-centriq--ancho {
     height: 320px;
   }
 }
+
+/* ============================================================================
+   PIN de Ronda (Guardias) y Gestión de Dispositivos por Instalación
+   ============================================================================ */
+.badge--pin {
+  background-color: #F0FDFA;
+  color: #0F766E;
+  border: 1px solid rgba(13, 148, 136, 0.32);
+  font-family: var(--fuente-mono);
+  letter-spacing: 0.08em;
+}
+
+.nota-campo-guardia {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radio-sm);
+  background-color: #F0FDFA;
+  border: 1px solid rgba(13, 148, 136, 0.25);
+  color: #0F766E;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.campo-control--pin {
+  font-family: var(--fuente-mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-align: center;
+}
+
+.bloque-vincular-dispositivo {
+  padding: 1.1rem 1.25rem;
+  background-color: var(--fondo-claro);
+  border-bottom: 1px solid var(--borde-sutil);
+}
+
+.bloque-vincular-dispositivo__titulo {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--texto-principal);
+  margin-bottom: 0.2rem;
+}
+
+.bloque-vincular-dispositivo__texto {
+  font-size: 0.8rem;
+  color: var(--texto-secundario);
+  margin-bottom: 0.85rem;
+}
+
+.form-vincular-dispositivo {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.2fr) minmax(210px, 1.3fr) auto;
+  gap: 0.85rem;
+  align-items: end;
+}
+
+.dispositivos-barra-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.dispositivos-barra-filtros .campo-control {
+  width: auto;
+  min-width: 220px;
+}
+
+/* Modal SweetAlert2 de Código y Enlace de Vinculación */
+.modal-vinculacion {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  margin-top: 0.5rem;
+}
+
+.modal-vinculacion__meta {
+  font-size: 0.86rem;
+  color: var(--texto-secundario);
+  text-align: center;
+}
+
+.modal-vinculacion__meta strong {
+  color: var(--texto-principal);
+}
+
+.modal-vinculacion__caja-codigo {
+  background-color: #F0FDFA;
+  border: 1.5px dashed #0D9488;
+  border-radius: var(--radio-md);
+  padding: 1rem;
+  text-align: center;
+}
+
+.modal-vinculacion__etiqueta {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--texto-secundario);
+  margin-bottom: 0.35rem;
+}
+
+.modal-vinculacion__codigo {
+  font-family: var(--fuente-mono);
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #0F293A;
+  user-select: all;
+  line-height: 1.2;
+}
+
+.modal-vinculacion__enlace-wrap {
+  background-color: var(--fondo-claro);
+  border: 1px solid var(--borde-sutil);
+  border-radius: var(--radio-sm);
+  padding: 0.65rem 0.75rem;
+}
+
+.modal-vinculacion__enlace {
+  font-family: var(--fuente-mono);
+  font-size: 0.78rem;
+  color: #0F766E;
+  word-break: break-all;
+  user-select: all;
+}
+
+.modal-vinculacion__acciones {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.modal-vinculacion__vigencia {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radio-sm);
+  background-color: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: var(--estado-alerta-texto);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+@media (max-width: 820px) {
+  .form-vincular-dispositivo {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-vinculacion__acciones {
+    grid-template-columns: 1fr;
+  }
+}

@@ -41,11 +41,34 @@ class CampoEstadoRonda(serializers.ChoiceField):
         return super().to_internal_value(data)
 
 
+class PeticionVincularDispositivoSerializador(serializers.Serializer):
+    """Valida vinculación de dispositivo por código de un solo uso o directa por supervisor."""
+
+    codigo_vinculacion = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+    instalacion_id = serializers.UUIDField(required=False, allow_null=True)
+    nombre_dispositivo = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        codigo = (attrs.get("codigo_vinculacion") or "").strip()
+        instalacion_id = attrs.get("instalacion_id")
+        if not codigo and instalacion_id is None:
+            raise serializers.ValidationError(
+                "Debes indicar un codigo_vinculacion o una instalacion_id (modo supervisor autenticado)."
+            )
+        attrs["codigo_vinculacion"] = codigo
+        return attrs
+
+
 class EntradaEjecucionRondaSerializador(serializers.Serializer):
     """Valida una ejecución de ronda (inicio, duración, estado y cierre) desde la PWA."""
 
     uuid_cliente = serializers.UUIDField()
     instalacion_id = serializers.UUIDField()
+    guardia_id = serializers.UUIDField(required=False, allow_null=True)
     turno_id = serializers.UUIDField(required=False, allow_null=True)
     estado = CampoEstadoRonda(
         choices=EjecucionRonda.Estado.choices,
@@ -66,6 +89,7 @@ class EntradaMarcajeRondaSerializador(_MezclaEvidenciaValidacion, serializers.Se
 
     uuid_cliente = serializers.UUIDField()
     ejecucion_ronda_uuid_cliente = serializers.UUIDField(required=False, allow_null=True)
+    guardia_id = serializers.UUIDField(required=False, allow_null=True)
     turno_id = serializers.UUIDField(required=False, allow_null=True)
     instalacion_id = serializers.UUIDField()
     punto_control_id = serializers.UUIDField()
@@ -107,6 +131,7 @@ class EntradaNovedadRondaSerializador(_MezclaEvidenciaValidacion, serializers.Se
 
     uuid_cliente = serializers.UUIDField()
     ejecucion_ronda_uuid_cliente = serializers.UUIDField(required=False, allow_null=True)
+    guardia_id = serializers.UUIDField(required=False, allow_null=True)
     turno_id = serializers.UUIDField(required=False, allow_null=True)
     instalacion_id = serializers.UUIDField()
     registro_ronda_uuid_cliente = serializers.UUIDField(required=False, allow_null=True)
@@ -149,6 +174,7 @@ class PeticionSincronizarMovilSerializador(serializers.Serializer):
 
     dispositivo_id = serializers.CharField(max_length=120)
     enviado_en_dispositivo = serializers.DateTimeField()
+    guardia_id = serializers.UUIDField(required=False, allow_null=True)
     rondas = EntradaEjecucionRondaSerializador(many=True, default=list)
     marcajes = EntradaMarcajeRondaSerializador(many=True, default=list)
     novedades = EntradaNovedadRondaSerializador(many=True, default=list)

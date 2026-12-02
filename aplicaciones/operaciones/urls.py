@@ -4,6 +4,7 @@ from __future__ import annotations
 from django.urls import path
 
 from aplicaciones.operaciones.vistas import (
+    crear_dispositivo_vista,
     crear_instalacion_vista,
     crear_personal_vista,
     crear_punto_control_vista,
@@ -14,6 +15,8 @@ from aplicaciones.operaciones.vistas import (
     editar_turno_vista,
     gestion_empresa_vista,
     impresion_etiquetas_qr_vista,
+    listar_dispositivos_vista,
+    revocar_dispositivo_vista,
 )
 
 app_name = "operaciones"
@@ -60,5 +63,20 @@ urlpatterns = [
         "gestion/turnos/<uuid:turno_id>/editar/",
         editar_turno_vista,
         name="editar_turno",
+    ),
+    path(
+        "gestion/dispositivos/",
+        listar_dispositivos_vista,
+        name="listar_dispositivos",
+    ),
+    path(
+        "gestion/dispositivos/crear/",
+        crear_dispositivo_vista,
+        name="crear_dispositivo",
+    ),
+    path(
+        "gestion/dispositivos/<uuid:dispositivo_id>/revocar/",
+        revocar_dispositivo_vista,
+        name="revocar_dispositivo",
     ),
 ]

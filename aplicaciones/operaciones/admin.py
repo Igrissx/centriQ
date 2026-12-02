@@ -5,7 +5,12 @@ from django.contrib import admin
 from django.http import HttpRequest
 
 from aplicaciones.cuentas.servicios import registrar_auditoria
-from aplicaciones.operaciones.models import Instalacion, PuntoControl, Turno
+from aplicaciones.operaciones.models import (
+    DispositivoInstalacion,
+    Instalacion,
+    PuntoControl,
+    Turno,
+)
 
 
 @admin.register(Instalacion)
@@ -50,3 +55,26 @@ class TurnoAdmin(admin.ModelAdmin):
     list_display = ("instalacion", "guardia", "empresa", "inicio_programado", "fin_programado", "estado")
     list_filter = ("estado", "empresa", "instalacion")
     search_fields = ("guardia__username", "instalacion__nombre")
+
+
+@admin.register(DispositivoInstalacion)
+class DispositivoInstalacionAdmin(admin.ModelAdmin):
+    list_display = (
+        "nombre_dispositivo",
+        "instalacion",
+        "empresa",
+        "activo",
+        "vinculado_en",
+        "ultimo_uso_en",
+        "revocado_en",
+    )
+    list_filter = ("activo", "empresa", "instalacion")
+    search_fields = ("nombre_dispositivo", "instalacion__nombre", "token_prefijo")
+    readonly_fields = (
+        "token_hash",
+        "token_prefijo",
+        "codigo_vinculacion_hash",
+        "vinculado_en",
+        "ultimo_uso_en",
+        "revocado_en",
+    )

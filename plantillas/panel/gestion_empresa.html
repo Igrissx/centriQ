@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block titulo %}Gestión de Empresa — CentriQ{% endblock %}
 {% block barra_titulo %}Gestión Operativa de Empresa{% endblock %}
@@ -123,6 +124,19 @@
     Turnos
     <span id="contador-tab-turnos" class="tab-superadmin__contador">{{ turnos|length }}</span>
   </button>
+
+  <button
+    type="button"
+    role="tab"
+    id="tab-btn-dispositivos"
+    class="tab-superadmin"
+    aria-selected="false"
+    aria-controls="panel-tab-dispositivos"
+    data-tab-target="panel-tab-dispositivos"
+  >
+    Dispositivos
+    <span id="contador-tab-dispositivos" class="tab-superadmin__contador">{{ dispositivos|length }}</span>
+  </button>
 </nav>
 
 <!-- Pestaña 1: Instalaciones -->
@@ -197,6 +211,85 @@
   </div>
   <div id="contenedor-tabla-turnos">
     {% include "panel/parciales/tabla_turnos.html" %}
+  </div>
+</section>
+
+<!-- Pestaña 5: Dispositivos por Instalación -->
+<section
+  id="panel-tab-dispositivos"
+  class="panel-tarjeta"
+  role="tabpanel"
+  aria-labelledby="tab-btn-dispositivos"
+  hidden
+>
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Dispositivos por instalación</h2>
+    <div class="dispositivos-barra-filtros">
+      <label for="filtro-dispositivo-instalacion" class="campo-etiqueta">Filtrar por instalación:</label>
+      <select
+        id="filtro-dispositivo-instalacion"
+        name="instalacion"
+        class="campo-control"
+        hx-get="/panel/gestion/dispositivos/"
+        hx-trigger="change"
+        hx-target="#contenedor-tabla-dispositivos"
+        hx-swap="innerHTML"
+        hx-indicator="#indicador-gestion"
+      >
+        <option value="">Todas las instalaciones</option>
+        {% for inst in instalaciones %}
+        <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <div class="bloque-vincular-dispositivo">
+    <div class="bloque-vincular-dispositivo__titulo">Vincular nuevo dispositivo en terreno</div>
+    <p class="bloque-vincular-dispositivo__texto">
+      Genera un código de vinculación de uso único (vigente por 24 horas) para asociar un teléfono o tablet a una instalación.
+    </p>
+    <form
+      id="form-crear-dispositivo"
+      class="form-vincular-dispositivo"
+      hx-post="/panel/gestion/dispositivos/crear/"
+      hx-target="#contenedor-tabla-dispositivos"
+      hx-swap="innerHTML"
+      hx-indicator="#indicador-gestion"
+    >
+      {% csrf_token %}
+      <div class="campo-grupo">
+        <label for="dispositivo-instalacion" class="campo-etiqueta">Instalación *</label>
+        <select id="dispositivo-instalacion" name="instalacion_id" class="campo-control" required>
+          <option value="">Selecciona una instalación…</option>
+          {% for inst in instalaciones %}
+          {% if inst.activa %}
+          <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo-grupo">
+        <label for="dispositivo-nombre" class="campo-etiqueta">Nombre descriptivo (opcional)</label>
+        <input
+          type="text"
+          id="dispositivo-nombre"
+          name="nombre_dispositivo"
+          maxlength="120"
+          class="campo-control"
+          placeholder="Ej. Teléfono Portería Norte"
+        >
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primario">
+          Generar código de vinculación
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <div id="contenedor-tabla-dispositivos">
+    {% include "panel/parciales/tabla_dispositivos.html" %}
   </div>
 </section>
 
@@ -529,11 +622,13 @@
     <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-crear-personal" aria-label="Cerrar modal">&times;</button>
   </div>
   <form
+    id="form-crear-personal"
     class="modal-centriq__cuerpo"
     hx-post="/panel/gestion/personal/crear/"
     hx-target="#contenedor-tabla-personal"
     hx-swap="innerHTML"
     hx-indicator="#indicador-gestion"
+    data-alerta-modal-error="true"
   >
     {% csrf_token %}
     <div class="grid-formulario">
@@ -549,10 +644,6 @@
         </select>
       </div>
       <div class="campo-grupo">
-        <label for="personal-password" class="campo-etiqueta">Contraseña (mín. 10 caracteres) *</label>
-        <input type="password" id="personal-password" name="password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="••••••••••" required>
-      </div>
-      <div class="campo-grupo">
         <label for="personal-first-name" class="campo-etiqueta">Nombre</label>
         <input type="text" id="personal-first-name" name="first_name" class="campo-control" placeholder="Ej. Marcos">
       </div>
@@ -561,16 +652,42 @@
         <input type="text" id="personal-last-name" name="last_name" class="campo-control" placeholder="Ej. Rojas">
       </div>
       <div class="campo-grupo">
-        <label for="personal-rut" class="campo-etiqueta">RUT / Documento</label>
-        <input type="text" id="personal-rut" name="rut_documento" class="campo-control texto-mono" placeholder="18.123.456-7">
+        <label for="personal-rut" class="campo-etiqueta">RUT / Documento *</label>
+        <input type="text" id="personal-rut" name="rut_documento" class="campo-control texto-mono" placeholder="18.123.456-7" autocomplete="off">
+        <span class="celda-secundaria">Para guardias, los primeros 4 dígitos prellenan su PIN de ronda.</span>
+      </div>
+      <div class="campo-grupo" id="grupo-crear-pin-ronda">
+        <label for="personal-pin-ronda" class="campo-etiqueta">PIN de ronda (4 dígitos) *</label>
+        <input
+          type="text"
+          id="personal-pin-ronda"
+          name="pin_ronda"
+          maxlength="4"
+          pattern="[0-9]{4}"
+          inputmode="numeric"
+          autocomplete="off"
+          class="campo-control campo-control--pin"
+          placeholder="1812"
+          required
+        >
+        <span class="celda-secundaria">Se prellena con los primeros 4 dígitos del RUT. Puedes editarlo si existe un duplicado en la empresa.</span>
+      </div>
+      <div class="campo-grupo">
+        <label for="personal-password" id="label-personal-password" class="campo-etiqueta">Contraseña web (opcional para Guardias)</label>
+        <input type="password" id="personal-password" name="password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="Opcional (accede con PIN en terreno)">
       </div>
       <div class="campo-grupo">
         <label for="personal-telefono" class="campo-etiqueta">Teléfono</label>
         <input type="text" id="personal-telefono" name="telefono" class="campo-control" placeholder="+56 9 1234 5678">
       </div>
-      <div class="campo-grupo">
+      <div class="campo-grupo campo-grupo--completo">
         <label for="personal-email" class="campo-etiqueta">Correo electrónico</label>
         <input type="email" id="personal-email" name="email" class="campo-control" placeholder="usuario@empresa.cl">
+      </div>
+      <div class="campo-grupo campo-grupo--completo" id="nota-crear-guardia">
+        <div class="nota-campo-guardia">
+          <span>Los <strong>Guardias</strong> inician sus rondas usando su <strong>PIN de 4 dígitos</strong> en el dispositivo vinculado de la instalación, por lo que la contraseña web es opcional.</span>
+        </div>
       </div>
       <div class="campo-grupo campo-grupo--completo">
         <span class="campo-etiqueta">Instalaciones asignadas (opcional)</span>
@@ -599,7 +716,7 @@
   <div class="modal-centriq__cabecera">
     <div>
       <h3 id="titulo-modal-editar-personal" class="modal-centriq__titulo">Editar integrante</h3>
-      <p class="modal-centriq__subtitulo">Actualiza datos de contacto, rol, estado o restablece su contraseña.</p>
+      <p class="modal-centriq__subtitulo">Actualiza datos de contacto, RUT, PIN de ronda, rol, estado o contraseña.</p>
     </div>
     <button type="button" class="modal-centriq__cerrar" data-cerrar-modal="modal-editar-personal" aria-label="Cerrar modal">&times;</button>
   </div>
@@ -610,6 +727,7 @@
     hx-target="#contenedor-tabla-personal"
     hx-swap="innerHTML"
     hx-indicator="#indicador-gestion"
+    data-alerta-modal-error="true"
   >
     {% csrf_token %}
     <div class="grid-formulario">
@@ -625,10 +743,6 @@
         </select>
       </div>
       <div class="campo-grupo">
-        <label for="editar-personal-password" class="campo-etiqueta">Nueva contraseña (opcional, mín. 10)</label>
-        <input type="password" id="editar-personal-password" name="nueva_password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="Dejar vacío para mantener">
-      </div>
-      <div class="campo-grupo">
         <label for="editar-personal-first-name" class="campo-etiqueta">Nombre</label>
         <input type="text" id="editar-personal-first-name" name="first_name" class="campo-control">
       </div>
@@ -638,15 +752,39 @@
       </div>
       <div class="campo-grupo">
         <label for="editar-personal-rut" class="campo-etiqueta">RUT / Documento</label>
-        <input type="text" id="editar-personal-rut" name="rut_documento" class="campo-control texto-mono">
+        <input type="text" id="editar-personal-rut" name="rut_documento" class="campo-control texto-mono" placeholder="18.123.456-7">
+      </div>
+      <div class="campo-grupo" id="grupo-editar-pin-ronda">
+        <label for="editar-personal-pin-ronda" class="campo-etiqueta">PIN de ronda (4 dígitos) *</label>
+        <input
+          type="text"
+          id="editar-personal-pin-ronda"
+          name="pin_ronda"
+          maxlength="4"
+          pattern="[0-9]{4}"
+          inputmode="numeric"
+          autocomplete="off"
+          class="campo-control campo-control--pin"
+          placeholder="1812"
+        >
+        <span class="celda-secundaria">Código único de 4 dígitos dentro de la empresa para iniciar rondas en terreno.</span>
+      </div>
+      <div class="campo-grupo">
+        <label for="editar-personal-password" id="label-editar-personal-password" class="campo-etiqueta">Nueva contraseña (opcional, mín. 10)</label>
+        <input type="password" id="editar-personal-password" name="nueva_password" class="campo-control" minlength="10" autocomplete="new-password" placeholder="Dejar vacío para mantener">
       </div>
       <div class="campo-grupo">
         <label for="editar-personal-telefono" class="campo-etiqueta">Teléfono</label>
         <input type="text" id="editar-personal-telefono" name="telefono" class="campo-control">
       </div>
-      <div class="campo-grupo">
+      <div class="campo-grupo campo-grupo--completo">
         <label for="editar-personal-email" class="campo-etiqueta">Correo electrónico</label>
         <input type="email" id="editar-personal-email" name="email" class="campo-control">
+      </div>
+      <div class="campo-grupo campo-grupo--completo" id="nota-editar-guardia">
+        <div class="nota-campo-guardia">
+          <span>Para <strong>Guardias</strong> la contraseña web es opcional: acceden en el dispositivo de la instalación con su PIN de 4 dígitos.</span>
+        </div>
       </div>
       <div class="campo-grupo campo-grupo--completo">
         <span class="campo-etiqueta">Instalaciones asignadas (opcional)</span>
@@ -817,253 +955,5 @@
 {% endblock %}
 
 {% block scripts_extra %}
-<script>
-  (function () {
-    "use strict";
-
-    function activarTab(panelId) {
-      var botones = document.querySelectorAll("[data-tab-target]");
-      botones.forEach(function (btn) {
-        var objetivo = btn.getAttribute("data-tab-target");
-        var activo = objetivo === panelId;
-        btn.classList.toggle("activo", activo);
-        btn.setAttribute("aria-selected", activo ? "true" : "false");
-        var panel = document.getElementById(objetivo);
-        if (panel) {
-          panel.hidden = !activo;
-        }
-      });
-    }
-
-    function abrirModalEdicion(modalId, formId, urlPost) {
-      var modal = document.getElementById(modalId);
-      var form = document.getElementById(formId);
-      if (!modal || !form) return;
-      form.setAttribute("hx-post", urlPost);
-      if (window.htmx) {
-        window.htmx.process(form);
-      }
-      if (typeof modal.showModal === "function") {
-        modal.showModal();
-      }
-    }
-
-    // ------------------------------------------------------------------
-    // Alta múltiple de Puntos de Control QR en #modal-crear-punto
-    // ------------------------------------------------------------------
-    var listaPuntosLote = document.getElementById("lista-puntos-lote");
-    var btnAgregarFilaPunto = document.getElementById("btn-agregar-fila-punto");
-    var btnGuardarPuntosLote = document.getElementById("btn-guardar-puntos-lote");
-    var formCrearPuntosLote = document.getElementById("form-crear-puntos-lote");
-    var inputPuntosLoteJson = document.getElementById("input-puntos-lote-json");
-
-    function reenumerarFilasPuntos() {
-      if (!listaPuntosLote) return;
-      var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
-      filas.forEach(function (fila, idx) {
-        var num = fila.querySelector("[data-numero-fila]");
-        if (num) num.textContent = String(idx + 1);
-        var btnQuitar = fila.querySelector("[data-quitar-fila-punto]");
-        if (btnQuitar) btnQuitar.hidden = filas.length <= 1;
-      });
-      if (btnGuardarPuntosLote) {
-        btnGuardarPuntosLote.textContent =
-          filas.length > 1
-            ? "Crear " + filas.length + " puntos QR"
-            : "Crear 1 punto QR";
-      }
-    }
-
-    function reiniciarFilasPuntos() {
-      if (!listaPuntosLote) return;
-      var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
-      for (var i = filas.length - 1; i >= 1; i--) {
-        filas[i].remove();
-      }
-      var primera = listaPuntosLote.querySelector("[data-fila-punto]");
-      if (primera) {
-        var ordenInput = primera.querySelector('[data-campo="orden_secuencial"]');
-        if (ordenInput) ordenInput.value = "1";
-      }
-      reenumerarFilasPuntos();
-    }
-
-    if (btnAgregarFilaPunto && listaPuntosLote) {
-      btnAgregarFilaPunto.addEventListener("click", function () {
-        var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
-        var plantillaFila = filas[0];
-        if (!plantillaFila) return;
-        var siguienteNumero = filas.length + 1;
-        var nuevaFila = plantillaFila.cloneNode(true);
-        nuevaFila.querySelectorAll("input").forEach(function (inp) {
-          if (inp.type === "checkbox") {
-            inp.checked = false;
-          } else if (inp.getAttribute("data-campo") === "orden_secuencial") {
-            inp.value = String(siguienteNumero);
-          } else {
-            inp.value = "";
-            if (inp.getAttribute("data-campo") === "codigo_interno") {
-              inp.placeholder = "Ej. QR-" + String(siguienteNumero).padStart(2, "0");
-            }
-          }
-        });
-        listaPuntosLote.appendChild(nuevaFila);
-        reenumerarFilasPuntos();
-        var primerCampo = nuevaFila.querySelector('[data-campo="codigo_interno"]');
-        if (primerCampo) primerCampo.focus();
-      });
-    }
-
-    if (formCrearPuntosLote && listaPuntosLote && inputPuntosLoteJson) {
-      formCrearPuntosLote.addEventListener("htmx:configRequest", function (evento) {
-        var filas = listaPuntosLote.querySelectorAll("[data-fila-punto]");
-        var lote = [];
-        filas.forEach(function (fila, idx) {
-          var leer = function (campo) {
-            var el = fila.querySelector('[data-campo="' + campo + '"]');
-            if (!el) return "";
-            return el.type === "checkbox" ? el.checked : el.value.trim();
-          };
-          lote.push({
-            codigo_interno: leer("codigo_interno"),
-            nombre: leer("nombre"),
-            orden_secuencial: leer("orden_secuencial") || String(idx + 1),
-            ubicacion_detalle: leer("ubicacion_detalle"),
-            latitud: leer("latitud"),
-            longitud: leer("longitud"),
-            requiere_foto: Boolean(leer("requiere_foto")),
-          });
-        });
-        var serializado = JSON.stringify(lote);
-        inputPuntosLoteJson.value = serializado;
-        if (evento.detail && evento.detail.parameters) {
-          evento.detail.parameters.puntos_lote_json = serializado;
-        }
-      });
-    }
-
-    document.addEventListener("click", function (evento) {
-      var quitarFilaBtn = evento.target.closest("[data-quitar-fila-punto]");
-      if (quitarFilaBtn && listaPuntosLote) {
-        var filaQuitar = quitarFilaBtn.closest("[data-fila-punto]");
-        if (filaQuitar && listaPuntosLote.querySelectorAll("[data-fila-punto]").length > 1) {
-          filaQuitar.remove();
-          reenumerarFilasPuntos();
-        }
-        return;
-      }
-
-      var tabBtn = evento.target.closest("[data-tab-target]");
-      if (tabBtn) {
-        activarTab(tabBtn.getAttribute("data-tab-target"));
-        return;
-      }
-
-      var abrirModalBtn = evento.target.closest("[data-abrir-modal]");
-      if (abrirModalBtn) {
-        var modalAbrir = document.getElementById(abrirModalBtn.getAttribute("data-abrir-modal"));
-        if (modalAbrir && typeof modalAbrir.showModal === "function") {
-          modalAbrir.showModal();
-        }
-        return;
-      }
-
-      var editarInstBtn = evento.target.closest("[data-editar-instalacion]");
-      if (editarInstBtn) {
-        var instId = editarInstBtn.getAttribute("data-id") || "";
-        document.getElementById("editar-inst-codigo").value = editarInstBtn.getAttribute("data-codigo") || "";
-        document.getElementById("editar-inst-nombre").value = editarInstBtn.getAttribute("data-nombre") || "";
-        document.getElementById("editar-inst-direccion").value = editarInstBtn.getAttribute("data-direccion") || "";
-        document.getElementById("editar-inst-lat").value = editarInstBtn.getAttribute("data-latitud") || "";
-        document.getElementById("editar-inst-lng").value = editarInstBtn.getAttribute("data-longitud") || "";
-        document.getElementById("editar-inst-radio").value = editarInstBtn.getAttribute("data-radio") || "150";
-        document.getElementById("editar-inst-tolerancia").value = editarInstBtn.getAttribute("data-tolerancia") || "15";
-        document.getElementById("editar-inst-frecuencia").value = editarInstBtn.getAttribute("data-frecuencia") || "60";
-        document.getElementById("editar-inst-sin-desde").value = editarInstBtn.getAttribute("data-sin-rondas-desde") || "";
-        document.getElementById("editar-inst-sin-hasta").value = editarInstBtn.getAttribute("data-sin-rondas-hasta") || "";
-        document.getElementById("editar-inst-activa").checked = editarInstBtn.getAttribute("data-activa") === "true";
-        abrirModalEdicion("modal-editar-instalacion", "form-editar-instalacion", "/panel/gestion/instalaciones/" + instId + "/editar/");
-        return;
-      }
-
-      var editarPuntoBtn = evento.target.closest("[data-editar-punto]");
-      if (editarPuntoBtn) {
-        var ptoId = editarPuntoBtn.getAttribute("data-id") || "";
-        document.getElementById("editar-punto-instalacion").value = editarPuntoBtn.getAttribute("data-instalacion-id") || "";
-        document.getElementById("editar-punto-codigo").value = editarPuntoBtn.getAttribute("data-codigo") || "";
-        document.getElementById("editar-punto-nombre").value = editarPuntoBtn.getAttribute("data-nombre") || "";
-        document.getElementById("editar-punto-ubicacion").value = editarPuntoBtn.getAttribute("data-ubicacion") || "";
-        document.getElementById("editar-punto-orden").value = editarPuntoBtn.getAttribute("data-orden") || "1";
-        document.getElementById("editar-punto-lat").value = editarPuntoBtn.getAttribute("data-latitud") || "";
-        document.getElementById("editar-punto-lng").value = editarPuntoBtn.getAttribute("data-longitud") || "";
-        document.getElementById("editar-punto-foto").checked = editarPuntoBtn.getAttribute("data-requiere-foto") === "true";
-        document.getElementById("editar-punto-activo").checked = editarPuntoBtn.getAttribute("data-activo") === "true";
-        abrirModalEdicion("modal-editar-punto", "form-editar-punto", "/panel/gestion/puntos/" + ptoId + "/editar/");
-        return;
-      }
-
-      var editarPersBtn = evento.target.closest("[data-editar-personal]");
-      if (editarPersBtn) {
-        var usrId = editarPersBtn.getAttribute("data-id") || "";
-        document.getElementById("editar-personal-username").value = editarPersBtn.getAttribute("data-username") || "";
-        document.getElementById("editar-personal-first-name").value = editarPersBtn.getAttribute("data-first-name") || "";
-        document.getElementById("editar-personal-last-name").value = editarPersBtn.getAttribute("data-last-name") || "";
-        document.getElementById("editar-personal-rol").value = editarPersBtn.getAttribute("data-rol") || "GUARDIA";
-        document.getElementById("editar-personal-rut").value = editarPersBtn.getAttribute("data-rut") || "";
-        document.getElementById("editar-personal-telefono").value = editarPersBtn.getAttribute("data-telefono") || "";
-        document.getElementById("editar-personal-email").value = editarPersBtn.getAttribute("data-email") || "";
-        document.getElementById("editar-personal-password").value = "";
-        document.getElementById("editar-personal-activo").checked = editarPersBtn.getAttribute("data-activo") === "true";
-        var rawIds = (editarPersBtn.getAttribute("data-instalaciones-ids") || "").split(",").filter(Boolean);
-        var idsSet = new Set(rawIds);
-        document.querySelectorAll("#contenedor-check-instalaciones-editar input[name='instalaciones_ids']").forEach(function (cb) {
-          cb.checked = idsSet.has(cb.value);
-        });
-        abrirModalEdicion("modal-editar-personal", "form-editar-personal", "/panel/gestion/personal/" + usrId + "/editar/");
-        return;
-      }
-
-      var editarTurnoBtn = evento.target.closest("[data-editar-turno]");
-      if (editarTurnoBtn) {
-        var turId = editarTurnoBtn.getAttribute("data-id") || "";
-        document.getElementById("editar-turno-instalacion").value = editarTurnoBtn.getAttribute("data-instalacion-id") || "";
-        document.getElementById("editar-turno-guardia").value = editarTurnoBtn.getAttribute("data-guardia-id") || "";
-        document.getElementById("editar-turno-inicio").value = editarTurnoBtn.getAttribute("data-inicio") || "";
-        document.getElementById("editar-turno-fin").value = editarTurnoBtn.getAttribute("data-fin") || "";
-        document.getElementById("editar-turno-intervalo").value = editarTurnoBtn.getAttribute("data-intervalo") || "60";
-        document.getElementById("editar-turno-tolerancia").value = editarTurnoBtn.getAttribute("data-tolerancia") || "15";
-        document.getElementById("editar-turno-estado").value = editarTurnoBtn.getAttribute("data-estado") || "PROGRAMADO";
-        abrirModalEdicion("modal-editar-turno", "form-editar-turno", "/panel/gestion/turnos/" + turId + "/editar/");
-        return;
-      }
-
-      var cerrarModalBtn = evento.target.closest("[data-cerrar-modal]");
-      if (cerrarModalBtn) {
-        var modalCerrar = document.getElementById(cerrarModalBtn.getAttribute("data-cerrar-modal"));
-        if (modalCerrar && typeof modalCerrar.close === "function") {
-          modalCerrar.close();
-        }
-        return;
-      }
-
-      if (evento.target.matches("dialog.modal-centriq")) {
-        evento.target.close();
-      }
-    });
-
-    document.addEventListener("htmx:afterRequest", function (evento) {
-      if (!evento.detail || !evento.detail.successful) return;
-      var elemento = evento.detail.elt || evento.target;
-      if (!elemento || elemento.tagName !== "FORM") return;
-      var modal = elemento.closest("dialog.modal-centriq");
-      if (modal && typeof modal.close === "function") {
-        elemento.reset();
-        if (elemento.id === "form-crear-puntos-lote") {
-          reiniciarFilasPuntos();
-        }
-        modal.close();
-      }
-    });
-  })();
-</script>
+<script src="{% static 'js/panel_gestion.js' %}" defer></script>
 {% endblock %}

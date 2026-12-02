@@ -7,6 +7,7 @@ from aplicaciones.cuentas.vistas import iniciar_sesion_pwa_vista
 from aplicaciones.rondas.vistas import (
     PrecargaMovilVista,
     SincronizarMovilVista,
+    VincularDispositivoMovilVista,
     detalle_ronda_vista,
     eliminar_ejecucion_ronda_vista,
     eliminar_registro_ronda_vista,
@@ -22,6 +23,11 @@ app_name = "rondas"
 
 # API REST v1 — montada en /api/v1/movil/
 urlpatterns = [
+    path(
+        "dispositivo/vincular/",
+        VincularDispositivoMovilVista.as_view(),
+        name="movil_vincular_dispositivo",
+    ),
     path("precarga/", PrecargaMovilVista.as_view(), name="movil_precarga"),
     path("sincronizar/", SincronizarMovilVista.as_view(), name="movil_sincronizar"),
 ]

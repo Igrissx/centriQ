@@ -67,6 +67,15 @@
             <a href="/panel/etiquetas-qr/?instalacion={{ inst.id }}" class="btn btn-sm btn-secundario">
               Etiquetas QR
             </a>
+            <button
+              type="button"
+              class="btn btn-sm btn-secundario"
+              data-gestionar-dispositivos
+              data-instalacion-id="{{ inst.id }}"
+              data-instalacion-nombre="{{ inst.nombre }}"
+            >
+              Dispositivos
+            </button>
           </div>
         </td>
       </tr>
@@ -118,6 +127,32 @@
 
 <select id="editar-turno-instalacion" name="instalacion_id" class="campo-control" required hx-swap-oob="true">
   <option value="">Selecciona una instalación…</option>
+  {% for inst in instalaciones %}
+  <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+  {% endfor %}
+</select>
+
+<select id="dispositivo-instalacion" name="instalacion_id" class="campo-control" required hx-swap-oob="true">
+  <option value="">Selecciona una instalación…</option>
+  {% for inst in instalaciones %}
+  {% if inst.activa %}
+  <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
+  {% endif %}
+  {% endfor %}
+</select>
+
+<select
+  id="filtro-dispositivo-instalacion"
+  name="instalacion"
+  class="campo-control"
+  hx-get="/panel/gestion/dispositivos/"
+  hx-trigger="change"
+  hx-target="#contenedor-tabla-dispositivos"
+  hx-swap="innerHTML"
+  hx-indicator="#indicador-gestion"
+  hx-swap-oob="true"
+>
+  <option value="">Todas las instalaciones</option>
   {% for inst in instalaciones %}
   <option value="{{ inst.id }}">{{ inst.nombre }} ({{ inst.codigo }})</option>
   {% endfor %}

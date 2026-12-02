@@ -11,6 +11,11 @@
 const PREFIJO_BD = "centriq_guardia_";
 const VERSION_BD = 1;
 
+const NOMBRE_BD_DISPOSITIVO = "centriq_dispositivo_config";
+const VERSION_BD_DISPOSITIVO = 1;
+const ALMACEN_CONFIG_DISPOSITIVO = "config_dispositivo";
+const CLAVE_SESION_DISPOSITIVO = "sesion_dispositivo";
+
 const ALMACEN_PRECARGA = "precarga";
 const ALMACEN_COLA = "cola_pendientes";
 const ALMACEN_HISTORIAL = "historial_rondas";
@@ -21,6 +26,8 @@ const CLAVE_EMPRESAS_REGISTRADAS = "centriq_empresas_locales";
 
 /** @type {Map<string, IDBDatabase>} */
 const conexionesAbiertas = new Map();
+/** @type {IDBDatabase | null} */
+let conexionDispositivo = null;
 
 /**
  * Genera un identificador UUIDv4 criptográficamente seguro.
@@ -206,8 +213,134 @@ function aPromesa(solicitud) {
 }
 
 /**
+ * Abre (o reutiliza) la base de datos IndexedDB dedicada a la configuración
+ * y sesión persistente del dispositivo vinculado (`token_dispositivo`).
+ * @returns {Promise<IDBDatabase>}
+ */
+function abrirBaseDatosDispositivo() {
+  if (conexionDispositivo) {
+    return Promise.resolve(conexionDispositivo);
+  }
+  return new Promise((resolver, rechazar) => {
+    const solicitud = indexedDB.open(NOMBRE_BD_DISPOSITIVO, VERSION_BD_DISPOSITIVO);
+    solicitud.onupgradeneeded = (evento) => {
+      const bd = evento.target.result;
+      if (!bd.objectStoreNames.contains(ALMACEN_CONFIG_DISPOSITIVO)) {
+        bd.createObjectStore(ALMACEN_CONFIG_DISPOSITIVO, { keyPath: "clave" });
+      }
+    };
+    solicitud.onsuccess = () => {
+      const bd = solicitud.result;
+      bd.onversionchange = () => {
+        bd.close();
+        conexionDispositivo = null;
+      };
+      conexionDispositivo = bd;
+      resolver(bd);
+    };
+    solicitud.onerror = () => {
+      rechazar(solicitud.error || new Error("No se pudo abrir la configuración del dispositivo."));
+    };
+  });
+}
+
+/**
+ * Guarda la configuración de vinculación del dispositivo en IndexedDB.
+ * Nunca almacena PIN ni RUT en texto plano.
+ * @param {{
+ *   token_dispositivo: string,
+ *   dispositivo: { id: string, nombre_dispositivo?: string, vinculado_en?: string },
+ *   empresa: { id: string, nombre: string, zona_horaria?: string, sal_pin: string },
+ *   instalacion: { id: string, codigo?: string, nombre: string, direccion?: string }
+ * }} configuracion
+ * @returns {Promise<object>}
+ */
+export async function guardarConfigDispositivo(configuracion) {
+  const token = String(configuracion?.token_dispositivo || "").trim();
+  const empresaId = String(configuracion?.empresa?.id || "").trim();
+  if (!token || !empresaId) {
+    throw new Error("Configuración de dispositivo incompleta.");
+  }
+
+  const registro = {
+    clave: CLAVE_SESION_DISPOSITIVO,
+    token_dispositivo: token,
+    dispositivo: {
+      id: String(configuracion?.dispositivo?.id || ""),
+      nombre_dispositivo: String(configuracion?.dispositivo?.nombre_dispositivo || ""),
+      vinculado_en: configuracion?.dispositivo?.vinculado_en || new Date().toISOString(),
+    },
+    empresa: {
+      id: empresaId,
+      nombre: String(configuracion?.empresa?.nombre || ""),
+      zona_horaria: String(configuracion?.empresa?.zona_horaria || "America/Santiago"),
+      sal_pin: String(configuracion?.empresa?.sal_pin || empresaId).trim().toLowerCase(),
+    },
+    instalacion: {
+      id: String(configuracion?.instalacion?.id || ""),
+      codigo: String(configuracion?.instalacion?.codigo || ""),
+      nombre: String(configuracion?.instalacion?.nombre || ""),
+      direccion: String(configuracion?.instalacion?.direccion || ""),
+    },
+    actualizado_en: new Date().toISOString(),
+  };
+
+  const bd = await abrirBaseDatosDispositivo();
+  await new Promise((resolver, rechazar) => {
+    const tx = bd.transaction(ALMACEN_CONFIG_DISPOSITIVO, "readwrite");
+    tx.objectStore(ALMACEN_CONFIG_DISPOSITIVO).put(registro);
+    tx.oncomplete = () => resolver();
+    tx.onerror = () => rechazar(tx.error || new Error("No se pudo guardar la vinculación."));
+    tx.onabort = () => rechazar(tx.error || new Error("Transacción abortada al vincular."));
+  });
+
+  registrarEmpresaLocal(empresaId);
+  return registro;
+}
+
+/**
+ * Obtiene la configuración del dispositivo vinculado desde IndexedDB, o `null` si no existe.
+ * @returns {Promise<object | null>}
+ */
+export async function obtenerConfigDispositivo() {
+  try {
+    const bd = await abrirBaseDatosDispositivo();
+    const tx = bd.transaction(ALMACEN_CONFIG_DISPOSITIVO, "readonly");
+    const registro = await aPromesa(
+      tx.objectStore(ALMACEN_CONFIG_DISPOSITIVO).get(CLAVE_SESION_DISPOSITIVO)
+    );
+    if (!registro || !registro.token_dispositivo) {
+      return null;
+    }
+    return registro;
+  } catch (_err) {
+    return null;
+  }
+}
+
+/**
+ * Elimina la configuración del dispositivo vinculado en IndexedDB (desvinculación).
+ * @returns {Promise<void>}
+ */
+export async function limpiarConfigDispositivo() {
+  try {
+    const bd = await abrirBaseDatosDispositivo();
+    await new Promise((resolver, rechazar) => {
+      const tx = bd.transaction(ALMACEN_CONFIG_DISPOSITIVO, "readwrite");
+      tx.objectStore(ALMACEN_CONFIG_DISPOSITIVO).delete(CLAVE_SESION_DISPOSITIVO);
+      tx.oncomplete = () => resolver();
+      tx.onerror = () => rechazar(tx.error);
+      tx.onabort = () => rechazar(tx.error);
+    });
+  } catch (_err) {
+    // Continuar incluso si la BD no existía
+  }
+}
+
+/**
  * Guarda la precarga completa descargada desde `GET /api/v1/movil/precarga/`.
- * Indexa además el mapa rápido de puntos por `hash_qr_esperado`.
+ * Indexa además el mapa rápido de puntos por `hash_qr_esperado` y el catálogo
+ * seguro de guardias `{id, nombre_completo, pin_hash}` (nunca PIN ni RUT planos).
  * @param {string} empresaId
  * @param {object} datosPrecarga
  */
@@ -215,7 +348,9 @@ export async function guardarPrecarga(empresaId, datosPrecarga) {
   const mapaPuntosPorHash = {};
   const instalaciones = Array.isArray(datosPrecarga.instalaciones)
     ? datosPrecarga.instalaciones
-    : [];
+    : datosPrecarga.instalacion
+      ? [datosPrecarga.instalacion]
+      : [];
 
   for (const instalacion of instalaciones) {
     const puntos = Array.isArray(instalacion.puntos_control)
@@ -232,18 +367,35 @@ export async function guardarPrecarga(empresaId, datosPrecarga) {
     }
   }
 
+  // Filtrar estrictamente el catálogo de guardias para no persistir nunca PIN ni RUT planos
+  const guardiasPin = Array.isArray(datosPrecarga.guardias)
+    ? datosPrecarga.guardias
+        .filter((g) => g && g.id && g.pin_hash)
+        .map((g) => ({
+          id: String(g.id),
+          nombre_completo: String(g.nombre_completo || "Guardia"),
+          pin_hash: String(g.pin_hash).trim().toLowerCase(),
+        }))
+    : [];
+
+  const datosSanitizados = {
+    ...datosPrecarga,
+    instalaciones,
+    guardias: guardiasPin,
+  };
+
   const ahoraIso = new Date().toISOString();
 
   await ejecutarTransaccion(empresaId, ALMACEN_PRECARGA, "readwrite", (tx) => {
     const almacen = tx.objectStore(ALMACEN_PRECARGA);
     almacen.put({
       clave: "precarga_completa",
-      datos: datosPrecarga,
+      datos: datosSanitizados,
       actualizado_en: ahoraIso,
     });
     almacen.put({
       clave: "turnos_activos",
-      datos: datosPrecarga.turnos_activos || [],
+      datos: datosSanitizados.turnos_activos || [],
       actualizado_en: ahoraIso,
     });
     almacen.put({
@@ -256,7 +408,63 @@ export async function guardarPrecarga(empresaId, datosPrecarga) {
       datos: mapaPuntosPorHash,
       actualizado_en: ahoraIso,
     });
+    almacen.put({
+      clave: "guardias_pin",
+      datos: guardiasPin,
+      actualizado_en: ahoraIso,
+    });
   });
+
+  // Mantener sincronizada la sal_pin e instalación en la config del dispositivo si existe
+  try {
+    const configActual = await obtenerConfigDispositivo();
+    if (configActual && String(configActual.empresa?.id) === String(empresaId)) {
+      const salActualizada = String(
+        datosPrecarga?.empresa?.sal_pin || configActual.empresa?.sal_pin || empresaId
+      )
+        .trim()
+        .toLowerCase();
+      const instActualizada = datosPrecarga?.instalacion || instalaciones[0] || configActual.instalacion;
+      await guardarConfigDispositivo({
+        token_dispositivo: configActual.token_dispositivo,
+        dispositivo: {
+          ...configActual.dispositivo,
+          ...(datosPrecarga?.dispositivo || {}),
+        },
+        empresa: {
+          ...configActual.empresa,
+          nombre: datosPrecarga?.empresa?.nombre || configActual.empresa.nombre,
+          zona_horaria: datosPrecarga?.empresa?.zona_horaria || configActual.empresa.zona_horaria,
+          sal_pin: salActualizada,
+        },
+        instalacion: {
+          id: instActualizada?.id || configActual.instalacion.id,
+          codigo: instActualizada?.codigo || configActual.instalacion.codigo,
+          nombre: instActualizada?.nombre || configActual.instalacion.nombre,
+          direccion: instActualizada?.direccion || configActual.instalacion.direccion,
+        },
+      });
+    }
+  } catch (_errSyncConfig) {
+    // No interrumpir precarga si no había config de dispositivo
+  }
+}
+
+/**
+ * Obtiene el catálogo local de guardias habilitados (`{id, nombre_completo, pin_hash}`)
+ * para validación offline del PIN de 4 dígitos.
+ * @param {string} empresaId
+ * @returns {Promise<Array<{id: string, nombre_completo: string, pin_hash: string}>>}
+ */
+export async function obtenerGuardiasPin(empresaId) {
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_PRECARGA, "readonly");
+  const registro = await aPromesa(tx.objectStore(ALMACEN_PRECARGA).get("guardias_pin"));
+  if (Array.isArray(registro?.datos)) {
+    return registro.datos;
+  }
+  const precarga = await aPromesa(tx.objectStore(ALMACEN_PRECARGA).get("precarga_completa"));
+  return Array.isArray(precarga?.datos?.guardias) ? precarga.datos.guardias : [];
 }
 
 /**
@@ -344,9 +552,17 @@ export async function encolarEjecucionRonda(empresaId, entradaRonda, metadatosUi
       ? String(entradaRonda.turno_id)
       : null;
 
+  const guardiaIdNormalizado =
+    entradaRonda.guardia_id !== null &&
+    entradaRonda.guardia_id !== undefined &&
+    String(entradaRonda.guardia_id).trim() !== ""
+      ? String(entradaRonda.guardia_id)
+      : null;
+
   const payload = {
     uuid_cliente: uuidCliente,
     instalacion_id: String(entradaRonda.instalacion_id),
+    guardia_id: guardiaIdNormalizado,
     turno_id: turnoIdNormalizado,
     estado: String(entradaRonda.estado || "EN_CURSO"),
     iniciada_en_dispositivo: iniciadaEn,
@@ -398,9 +614,17 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
       ? String(entradaMarcaje.turno_id)
       : null;
 
+  const guardiaIdNormalizado =
+    entradaMarcaje.guardia_id !== null &&
+    entradaMarcaje.guardia_id !== undefined &&
+    String(entradaMarcaje.guardia_id).trim() !== ""
+      ? String(entradaMarcaje.guardia_id)
+      : null;
+
   const payload = {
     uuid_cliente: uuidCliente,
     ejecucion_ronda_uuid_cliente: entradaMarcaje.ejecucion_ronda_uuid_cliente || null,
+    guardia_id: guardiaIdNormalizado,
     turno_id: turnoIdNormalizado,
     instalacion_id: String(entradaMarcaje.instalacion_id),
     punto_control_id: String(entradaMarcaje.punto_control_id),
@@ -560,9 +784,17 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
       ? String(entradaNovedad.turno_id)
       : null;
 
+  const guardiaIdNormalizado =
+    entradaNovedad.guardia_id !== null &&
+    entradaNovedad.guardia_id !== undefined &&
+    String(entradaNovedad.guardia_id).trim() !== ""
+      ? String(entradaNovedad.guardia_id)
+      : null;
+
   const payload = {
     uuid_cliente: uuidCliente,
     ejecucion_ronda_uuid_cliente: entradaNovedad.ejecucion_ronda_uuid_cliente || null,
+    guardia_id: guardiaIdNormalizado,
     turno_id: turnoIdNormalizado,
     instalacion_id: String(entradaNovedad.instalacion_id),
     registro_ronda_uuid_cliente: entradaNovedad.registro_ronda_uuid_cliente || null,
@@ -810,8 +1042,22 @@ export async function listarHistorialLocal(empresaId, turnoId = null) {
  * al cerrar sesión (higiene multi-empresa en dispositivos compartidos).
  * @param {string | null} [empresaId] - Si se omite, elimina todas las bases registradas de CentriQ.
  */
-export async function limpiarDatosLocales(empresaId = null) {
+export async function limpiarDatosLocales(empresaId = null, opciones = {}) {
+  const { incluirDispositivo = false } = opciones;
   const nombresABorrar = new Set();
+
+  if (incluirDispositivo) {
+    await limpiarConfigDispositivo();
+    if (conexionDispositivo) {
+      try {
+        conexionDispositivo.close();
+      } catch (_err) {
+        // Ignorar
+      }
+      conexionDispositivo = null;
+    }
+    nombresABorrar.add(NOMBRE_BD_DISPOSITIVO);
+  }
 
   if (empresaId) {
     nombresABorrar.add(`${PREFIJO_BD}${normalizarEmpresaId(empresaId)}`);

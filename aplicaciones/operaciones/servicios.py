@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import io
+import re
+import secrets
 import uuid
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -13,8 +16,9 @@ import qrcode
 from qrcode.constants import ERROR_CORRECT_M
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
+from django.utils import timezone
 
 from aplicaciones.comun.seguridad_qr import (
     generar_codigo_qr_firmado,
@@ -26,13 +30,22 @@ from aplicaciones.contratos.servicios import (
     verificar_limites_plan,
 )
 from aplicaciones.cuentas.models import AuditoriaAccion, Empresa, Usuario
-from aplicaciones.cuentas.servicios import registrar_auditoria
-from aplicaciones.operaciones.models import Instalacion, PuntoControl, Turno
+from aplicaciones.cuentas.servicios import derivar_pin_desde_rut, registrar_auditoria
+from aplicaciones.operaciones.models import (
+    DispositivoInstalacion,
+    Instalacion,
+    PuntoControl,
+    Turno,
+)
 
 ROLES_PERSONAL_GESTIONABLE: set[str] = {
     Usuario.Rol.GUARDIA,
     Usuario.Rol.SUPERVISOR,
 }
+
+ALFABETO_CODIGO_VINCULACION: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+HORAS_EXPIRACION_CODIGO_VINCULACION: int = 24
+_REGEX_PIN_4: re.Pattern[str] = re.compile(r"^\d{4}$")
 
 
 def generar_token_qr(punto: PuntoControl) -> str:
@@ -691,15 +704,45 @@ def listar_guardias_activos_empresa(empresa: Empresa) -> QuerySet[Usuario]:
     )
 
 
+def _validar_pin_guardia_empresa(
+    empresa: Empresa,
+    *,
+    pin_ronda: str,
+    excluir_usuario_id: uuid.UUID | None = None,
+) -> str:
+    """Valida formato de 4 dígitos y unicidad de ``pin_ronda`` entre guardias activos de ``empresa``."""
+    pin_limpio = (pin_ronda or "").strip()
+    if not _REGEX_PIN_4.match(pin_limpio):
+        raise ValidationError(
+            "El PIN de ronda del guardia debe tener exactamente 4 dígitos numéricos."
+        )
+    consulta = Usuario.objects.por_empresa(empresa).filter(
+        rol=Usuario.Rol.GUARDIA,
+        is_active=True,
+        pin_ronda=pin_limpio,
+    )
+    if excluir_usuario_id is not None:
+        consulta = consulta.exclude(id=excluir_usuario_id)
+    colision = consulta.first()
+    if colision is not None:
+        nombre_otro = colision.get_full_name().strip() or colision.username
+        raise ValidationError(
+            f"El PIN {pin_limpio} ya está asignado a otro guardia activo ({nombre_otro}). "
+            "Ingresa un PIN de 4 dígitos distinto."
+        )
+    return pin_limpio
+
+
 def crear_personal_empresa(
     empresa: Empresa,
     *,
     username: str,
-    password: str,
+    password: str = "",
     rol: str,
     first_name: str = "",
     last_name: str = "",
     rut_documento: str = "",
+    pin_ronda: str = "",
     telefono: str = "",
     email: str = "",
     instalaciones_ids: list[uuid.UUID] | None = None,
@@ -707,7 +750,7 @@ def crear_personal_empresa(
     direccion_ip: str | None = None,
     agente_usuario: str = "",
 ) -> Usuario:
-    """Crea un guardia o supervisor para ``empresa`` respetando límites del plan."""
+    """Crea un guardia o supervisor para ``empresa`` respetando límites del plan y PIN único."""
     validar_vigencia_contrato(empresa)
 
     rol_limpio = rol.strip()
@@ -720,10 +763,31 @@ def crear_personal_empresa(
     usuario_limpio = username.strip()
     if not usuario_limpio:
         raise ValidationError("El nombre de usuario es obligatorio.")
-    if len(password) < 10:
-        raise ValidationError("La contraseña debe tener al menos 10 caracteres.")
+
+    password_limpia = password or ""
+    if rol_limpio == Usuario.Rol.GUARDIA:
+        if password_limpia and len(password_limpia) < 10:
+            raise ValidationError("La contraseña debe tener al menos 10 caracteres.")
+    else:
+        if len(password_limpia) < 10:
+            raise ValidationError("La contraseña debe tener al menos 10 caracteres.")
+
     if Usuario.objects.filter(username__iexact=usuario_limpio).exists():
         raise ValidationError(f"El nombre de usuario '{usuario_limpio}' ya está en uso.")
+
+    rut_limpio = rut_documento.strip()[:32]
+    pin_limpio = (pin_ronda or "").strip()
+    if rol_limpio == Usuario.Rol.GUARDIA:
+        if not pin_limpio and rut_limpio:
+            pin_limpio = derivar_pin_desde_rut(rut_limpio)
+        if pin_limpio:
+            pin_limpio = _validar_pin_guardia_empresa(empresa, pin_ronda=pin_limpio)
+        elif not password_limpia:
+            raise ValidationError(
+                "Debes indicar un PIN de ronda de 4 dígitos o un RUT válido para derivarlo automáticamente."
+            )
+    else:
+        pin_limpio = ""
 
     instalaciones_asignar = (
         _resolver_instalaciones_asignables(empresa, instalaciones_ids)
@@ -731,36 +795,48 @@ def crear_personal_empresa(
         else []
     )
 
-    with transaction.atomic():
-        nuevo = Usuario.objects.create_user(
-            username=usuario_limpio,
-            password=password,
-            email=email.strip(),
-            first_name=first_name.strip()[:150],
-            last_name=last_name.strip()[:150],
-            empresa=empresa,
-            rol=rol_limpio,
-            rut_documento=rut_documento.strip()[:32],
-            telefono=telefono.strip()[:30],
-            is_active=True,
-        )
-        if instalaciones_ids is not None:
-            nuevo.instalaciones_asignadas.set(instalaciones_asignar)
-        registrar_auditoria(
-            accion="PERSONAL_CREADO",
-            entidad="Usuario",
-            entidad_id=str(nuevo.id),
-            empresa=empresa,
-            usuario=actor,
-            resultado=AuditoriaAccion.Resultado.EXITOSO,
-            direccion_ip=direccion_ip,
-            agente_usuario=agente_usuario,
-            detalle={
-                "username": nuevo.username,
-                "rol": nuevo.rol,
-                "instalaciones_asignadas": [str(i.id) for i in instalaciones_asignar],
-            },
-        )
+    try:
+        with transaction.atomic():
+            nuevo = Usuario.objects.create_user(
+                username=usuario_limpio,
+                password=password_limpia if password_limpia else None,
+                email=email.strip(),
+                first_name=first_name.strip()[:150],
+                last_name=last_name.strip()[:150],
+                empresa=empresa,
+                rol=rol_limpio,
+                rut_documento=rut_limpio,
+                pin_ronda=pin_limpio,
+                telefono=telefono.strip()[:30],
+                is_active=True,
+            )
+            if not password_limpia:
+                nuevo.set_unusable_password()
+                nuevo.save(update_fields=["password"])
+            if instalaciones_ids is not None:
+                nuevo.instalaciones_asignadas.set(instalaciones_asignar)
+            registrar_auditoria(
+                accion="PERSONAL_CREADO",
+                entidad="Usuario",
+                entidad_id=str(nuevo.id),
+                empresa=empresa,
+                usuario=actor,
+                resultado=AuditoriaAccion.Resultado.EXITOSO,
+                direccion_ip=direccion_ip,
+                agente_usuario=agente_usuario,
+                detalle={
+                    "username": nuevo.username,
+                    "rol": nuevo.rol,
+                    "tiene_pin_ronda": bool(nuevo.pin_ronda),
+                    "instalaciones_asignadas": [str(i.id) for i in instalaciones_asignar],
+                },
+            )
+    except IntegrityError as exc:
+        if rol_limpio == Usuario.Rol.GUARDIA and pin_limpio:
+            _validar_pin_guardia_empresa(empresa, pin_ronda=pin_limpio)
+        raise ValidationError(
+            "No fue posible crear el integrante por un conflicto de unicidad en la empresa."
+        ) from exc
     return nuevo
 
 
@@ -775,6 +851,7 @@ def editar_personal_empresa(
     telefono: str,
     email: str,
     is_active: bool,
+    pin_ronda: str | None = None,
     nueva_password: str = "",
     instalaciones_ids: list[uuid.UUID] | None = None,
     actor: Usuario,
@@ -797,50 +874,85 @@ def editar_personal_empresa(
         else None
     )
 
-    with transaction.atomic():
-        miembro = (
-            Usuario.objects.por_empresa(empresa)
-            .select_for_update()
-            .filter(id=usuario_id, rol__in=ROLES_PERSONAL_GESTIONABLE)
-            .first()
-        )
-        if miembro is None:
-            raise PermissionDenied("El usuario solicitado no pertenece al equipo de tu empresa.")
+    rut_limpio = rut_documento.strip()[:32]
+    try:
+        with transaction.atomic():
+            miembro = (
+                Usuario.objects.por_empresa(empresa)
+                .select_for_update()
+                .filter(id=usuario_id, rol__in=ROLES_PERSONAL_GESTIONABLE)
+                .first()
+            )
+            if miembro is None:
+                raise PermissionDenied("El usuario solicitado no pertenece al equipo de tu empresa.")
 
-        era_guardia_activo = miembro.rol == Usuario.Rol.GUARDIA and miembro.is_active
-        sera_guardia_activo = rol_limpio == Usuario.Rol.GUARDIA and bool(is_active)
-        if not era_guardia_activo and sera_guardia_activo:
-            verificar_limites_plan(empresa, "guardias", cantidad_adicional=1)
+            era_guardia_activo = miembro.rol == Usuario.Rol.GUARDIA and miembro.is_active
+            sera_guardia_activo = rol_limpio == Usuario.Rol.GUARDIA and bool(is_active)
+            if not era_guardia_activo and sera_guardia_activo:
+                verificar_limites_plan(empresa, "guardias", cantidad_adicional=1)
 
-        miembro.first_name = first_name.strip()[:150]
-        miembro.last_name = last_name.strip()[:150]
-        miembro.rol = rol_limpio
-        miembro.rut_documento = rut_documento.strip()[:32]
-        miembro.telefono = telefono.strip()[:30]
-        miembro.email = email.strip()
-        miembro.is_active = bool(is_active)
-        if nueva_password:
-            miembro.set_password(nueva_password)
-        miembro.save()
-        if instalaciones_asignar is not None:
-            miembro.instalaciones_asignadas.set(instalaciones_asignar)
+            if rol_limpio == Usuario.Rol.GUARDIA:
+                if pin_ronda is not None:
+                    pin_final = pin_ronda.strip()
+                else:
+                    pin_final = miembro.pin_ronda
+                if not pin_final and rut_limpio:
+                    derivado = derivar_pin_desde_rut(rut_limpio)
+                    if len(derivado) == 4:
+                        pin_final = derivado
+                if pin_final:
+                    if not _REGEX_PIN_4.match(pin_final):
+                        raise ValidationError(
+                            "El PIN de ronda del guardia debe tener exactamente 4 dígitos numéricos."
+                        )
+                    if bool(is_active):
+                        pin_final = _validar_pin_guardia_empresa(
+                            empresa,
+                            pin_ronda=pin_final,
+                            excluir_usuario_id=miembro.id,
+                        )
+            else:
+                pin_final = ""
 
-        registrar_auditoria(
-            accion="PERSONAL_EDITADO",
-            entidad="Usuario",
-            entidad_id=str(miembro.id),
-            empresa=empresa,
-            usuario=actor,
-            resultado=AuditoriaAccion.Resultado.EXITOSO,
-            direccion_ip=direccion_ip,
-            agente_usuario=agente_usuario,
-            detalle={
-                "username": miembro.username,
-                "rol": miembro.rol,
-                "is_active": miembro.is_active,
-                "cambio_password": bool(nueva_password),
-            },
-        )
+            miembro.first_name = first_name.strip()[:150]
+            miembro.last_name = last_name.strip()[:150]
+            miembro.rol = rol_limpio
+            miembro.rut_documento = rut_limpio
+            miembro.pin_ronda = pin_final
+            miembro.telefono = telefono.strip()[:30]
+            miembro.email = email.strip()
+            miembro.is_active = bool(is_active)
+            if nueva_password:
+                miembro.set_password(nueva_password)
+            miembro.save()
+            if instalaciones_asignar is not None:
+                miembro.instalaciones_asignadas.set(instalaciones_asignar)
+
+            registrar_auditoria(
+                accion="PERSONAL_EDITADO",
+                entidad="Usuario",
+                entidad_id=str(miembro.id),
+                empresa=empresa,
+                usuario=actor,
+                resultado=AuditoriaAccion.Resultado.EXITOSO,
+                direccion_ip=direccion_ip,
+                agente_usuario=agente_usuario,
+                detalle={
+                    "username": miembro.username,
+                    "rol": miembro.rol,
+                    "is_active": miembro.is_active,
+                    "tiene_pin_ronda": bool(miembro.pin_ronda),
+                    "cambio_password": bool(nueva_password),
+                },
+            )
+    except IntegrityError as exc:
+        if rol_limpio == Usuario.Rol.GUARDIA and pin_ronda:
+            _validar_pin_guardia_empresa(
+                empresa, pin_ronda=pin_ronda, excluir_usuario_id=usuario_id
+            )
+        raise ValidationError(
+            "No fue posible actualizar el integrante por un conflicto de unicidad en la empresa."
+        ) from exc
     return miembro
 
 
@@ -1009,3 +1121,302 @@ def editar_turno_empresa(
             },
         )
     return turno
+
+
+# =============================================================================
+# Dispositivos por Instalación (Modo Dispositivo Offline-First con PIN)
+# =============================================================================
+def normalizar_codigo_vinculacion(codigo: str) -> str:
+    """Normaliza un código de vinculación quitando guiones/espacios y pasando a mayúsculas."""
+    return re.sub(r"[^A-Z0-9]", "", (codigo or "").strip().upper())
+
+
+def calcular_hash_secreto(valor: str) -> str:
+    """Calcula digest SHA-256 hexadecimal en minúsculas para tokens o códigos de un solo uso."""
+    return hashlib.sha256(valor.encode("utf-8")).hexdigest()
+
+
+def generar_codigo_vinculacion_legible() -> str:
+    """Genera un código de vinculación de 8 caracteres ``XXXX-XXXX`` sin caracteres ambiguos."""
+    crudo = "".join(secrets.choice(ALFABETO_CODIGO_VINCULACION) for _ in range(8))
+    return f"{crudo[:4]}-{crudo[4:]}"
+
+
+def listar_dispositivos_empresa(
+    empresa: Empresa,
+    instalacion_id: str | uuid.UUID | None = None,
+) -> QuerySet[DispositivoInstalacion]:
+    """Lista los dispositivos de instalación pertenecientes exclusivamente a ``empresa``."""
+    consulta = (
+        DispositivoInstalacion.objects.por_empresa(empresa)
+        .select_related("instalacion", "creado_por", "revocado_por")
+        .order_by("-creado_en")
+    )
+    if instalacion_id:
+        try:
+            inst_uuid = uuid.UUID(str(instalacion_id))
+        except ValueError:
+            return consulta.none()
+        consulta = consulta.filter(instalacion_id=inst_uuid)
+    return consulta
+
+
+def crear_dispositivo_instalacion_empresa(
+    empresa: Empresa,
+    *,
+    instalacion_id: uuid.UUID,
+    nombre_dispositivo: str = "",
+    actor: Usuario,
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> tuple[DispositivoInstalacion, str]:
+    """Crea un dispositivo pendiente con código de vinculación de un solo uso (vigencia 24h)."""
+    validar_vigencia_contrato(empresa)
+
+    instalacion = (
+        Instalacion.objects.por_empresa(empresa).filter(id=instalacion_id, activa=True).first()
+    )
+    if instalacion is None:
+        raise PermissionDenied(
+            "La instalación seleccionada no existe, está inactiva o no pertenece a tu empresa."
+        )
+
+    codigo_legible = generar_codigo_vinculacion_legible()
+    codigo_norm = normalizar_codigo_vinculacion(codigo_legible)
+    codigo_hash = calcular_hash_secreto(codigo_norm)
+    ahora = timezone.now()
+    expira_en = ahora + timedelta(hours=HORAS_EXPIRACION_CODIGO_VINCULACION)
+
+    with transaction.atomic():
+        dispositivo = DispositivoInstalacion.objects.create(
+            empresa=empresa,
+            instalacion=instalacion,
+            nombre_dispositivo=(nombre_dispositivo or "").strip()[:120],
+            codigo_vinculacion_hash=codigo_hash,
+            codigo_vinculacion_expira_en=expira_en,
+            activo=True,
+            creado_por=actor,
+        )
+        registrar_auditoria(
+            accion="DISPOSITIVO_CREADO",
+            entidad="DispositivoInstalacion",
+            entidad_id=str(dispositivo.id),
+            empresa=empresa,
+            usuario=actor,
+            resultado=AuditoriaAccion.Resultado.EXITOSO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle={
+                "instalacion_id": str(instalacion.id),
+                "nombre_dispositivo": dispositivo.nombre_dispositivo,
+                "expira_en": expira_en.isoformat(),
+            },
+        )
+    return dispositivo, codigo_legible
+
+
+def vincular_dispositivo_por_codigo(
+    *,
+    codigo_vinculacion: str,
+    nombre_dispositivo: str = "",
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> tuple[DispositivoInstalacion, str]:
+    """Canjea atómicamente un código de vinculación de un solo uso por un ``token_dispositivo``."""
+    codigo_norm = normalizar_codigo_vinculacion(codigo_vinculacion)
+    if len(codigo_norm) != 8:
+        raise ValidationError("El código de vinculación debe contener 8 caracteres alfanuméricos.")
+
+    codigo_hash = calcular_hash_secreto(codigo_norm)
+    ahora = timezone.now()
+
+    with transaction.atomic():
+        dispositivo = (
+            DispositivoInstalacion.objects.select_for_update()
+            .select_related("empresa", "instalacion")
+            .filter(
+                codigo_vinculacion_hash=codigo_hash,
+                activo=True,
+                revocado_en__isnull=True,
+                vinculado_en__isnull=True,
+            )
+            .first()
+        )
+        if dispositivo is None:
+            raise ValidationError("Código de vinculación inválido, expirado o ya utilizado.")
+
+        if (
+            dispositivo.codigo_vinculacion_expira_en is None
+            or ahora > dispositivo.codigo_vinculacion_expira_en
+        ):
+            raise ValidationError(
+                "El código de vinculación ha expirado. Solicita un nuevo código al supervisor."
+            )
+
+        if not dispositivo.empresa.activa or not dispositivo.instalacion.activa:
+            raise PermissionDenied(
+                "La empresa o instalación asociada al dispositivo no se encuentra activa."
+            )
+
+        validar_vigencia_contrato(dispositivo.empresa)
+
+        token_dispositivo = secrets.token_urlsafe(32)
+        dispositivo.token_hash = calcular_hash_secreto(token_dispositivo)
+        dispositivo.token_prefijo = token_dispositivo[:8]
+        dispositivo.codigo_vinculacion_hash = ""
+        dispositivo.codigo_vinculacion_expira_en = None
+        dispositivo.vinculado_en = ahora
+        dispositivo.ultimo_uso_en = ahora
+        nombre_limpio = (nombre_dispositivo or "").strip()[:120]
+        if nombre_limpio:
+            dispositivo.nombre_dispositivo = nombre_limpio
+        dispositivo.save(
+            update_fields=[
+                "token_hash",
+                "token_prefijo",
+                "codigo_vinculacion_hash",
+                "codigo_vinculacion_expira_en",
+                "vinculado_en",
+                "ultimo_uso_en",
+                "nombre_dispositivo",
+                "actualizado_en",
+            ]
+        )
+
+        registrar_auditoria(
+            accion="DISPOSITIVO_VINCULADO",
+            entidad="DispositivoInstalacion",
+            entidad_id=str(dispositivo.id),
+            empresa=dispositivo.empresa,
+            usuario=dispositivo.creado_por,
+            resultado=AuditoriaAccion.Resultado.EXITOSO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle={
+                "modo": "CODIGO_VINCULACION",
+                "instalacion_id": str(dispositivo.instalacion_id),
+                "nombre_dispositivo": dispositivo.nombre_dispositivo,
+                "token_prefijo": dispositivo.token_prefijo,
+            },
+        )
+    return dispositivo, token_dispositivo
+
+
+def vincular_dispositivo_directo_empresa(
+    empresa: Empresa,
+    *,
+    instalacion_id: uuid.UUID,
+    nombre_dispositivo: str = "",
+    actor: Usuario,
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> tuple[DispositivoInstalacion, str]:
+    """Crea y vincula directamente un dispositivo por un Supervisor/Admin autenticado."""
+    if (
+        not actor.is_authenticated
+        or not actor.is_active
+        or actor.empresa_id != empresa.id
+        or actor.rol not in {Usuario.Rol.ADMINISTRADOR_EMPRESA, Usuario.Rol.SUPERVISOR}
+    ):
+        raise PermissionDenied(
+            "Solo un Administrador de Empresa o Supervisor activo puede vincular dispositivos."
+        )
+
+    validar_vigencia_contrato(empresa)
+
+    instalacion = (
+        Instalacion.objects.por_empresa(empresa).filter(id=instalacion_id, activa=True).first()
+    )
+    if instalacion is None:
+        raise PermissionDenied(
+            "La instalación seleccionada no existe, está inactiva o no pertenece a tu empresa."
+        )
+
+    ahora = timezone.now()
+    token_dispositivo = secrets.token_urlsafe(32)
+
+    with transaction.atomic():
+        dispositivo = DispositivoInstalacion.objects.create(
+            empresa=empresa,
+            instalacion=instalacion,
+            nombre_dispositivo=(nombre_dispositivo or "").strip()[:120],
+            token_hash=calcular_hash_secreto(token_dispositivo),
+            token_prefijo=token_dispositivo[:8],
+            codigo_vinculacion_hash="",
+            codigo_vinculacion_expira_en=None,
+            vinculado_en=ahora,
+            ultimo_uso_en=ahora,
+            activo=True,
+            creado_por=actor,
+        )
+        registrar_auditoria(
+            accion="DISPOSITIVO_VINCULADO",
+            entidad="DispositivoInstalacion",
+            entidad_id=str(dispositivo.id),
+            empresa=empresa,
+            usuario=actor,
+            resultado=AuditoriaAccion.Resultado.EXITOSO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle={
+                "modo": "DIRECTO_SUPERVISOR",
+                "instalacion_id": str(instalacion.id),
+                "nombre_dispositivo": dispositivo.nombre_dispositivo,
+                "token_prefijo": dispositivo.token_prefijo,
+            },
+        )
+    return dispositivo, token_dispositivo
+
+
+def revocar_dispositivo_instalacion_empresa(
+    empresa: Empresa,
+    *,
+    dispositivo_id: uuid.UUID,
+    actor: Usuario,
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> DispositivoInstalacion:
+    """Revoca inmediatamente un dispositivo de ``empresa`` impidiendo cualquier acceso futuro."""
+    ahora = timezone.now()
+    with transaction.atomic():
+        dispositivo = (
+            DispositivoInstalacion.objects.por_empresa(empresa)
+            .select_for_update()
+            .select_related("instalacion")
+            .filter(id=dispositivo_id)
+            .first()
+        )
+        if dispositivo is None:
+            raise PermissionDenied("El dispositivo solicitado no pertenece a tu empresa.")
+
+        dispositivo.activo = False
+        dispositivo.revocado_en = ahora
+        dispositivo.revocado_por = actor
+        dispositivo.codigo_vinculacion_hash = ""
+        dispositivo.codigo_vinculacion_expira_en = None
+        dispositivo.save(
+            update_fields=[
+                "activo",
+                "revocado_en",
+                "revocado_por",
+                "codigo_vinculacion_hash",
+                "codigo_vinculacion_expira_en",
+                "actualizado_en",
+            ]
+        )
+        registrar_auditoria(
+            accion="DISPOSITIVO_REVOCADO",
+            entidad="DispositivoInstalacion",
+            entidad_id=str(dispositivo.id),
+            empresa=empresa,
+            usuario=actor,
+            resultado=AuditoriaAccion.Resultado.EXITOSO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle={
+                "instalacion_id": str(dispositivo.instalacion_id),
+                "nombre_dispositivo": dispositivo.nombre_dispositivo,
+                "token_prefijo": dispositivo.token_prefijo,
+            },
+        )
+    return dispositivo

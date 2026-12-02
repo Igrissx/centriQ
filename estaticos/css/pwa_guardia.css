@@ -901,3 +901,292 @@ body {
   padding-top: 12px;
   border-top: 1px solid var(--borde);
 }
+
+/* ============================================================================
+   Modo Dispositivo por Instalación + Teclado PIN Táctil Offline — CentriQ
+   ============================================================================ */
+.pantalla-vinculacion {
+  min-height: 100dvh;
+  background: radial-gradient(circle at top right, rgba(13, 148, 136, 0.18), transparent 48%),
+    var(--fondo-nocturno);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(1.25rem, env(safe-area-inset-top)) 1.1rem max(1.5rem, env(safe-area-inset-bottom));
+}
+
+.pwa-login-input--codigo {
+  font-family: var(--fuente-mono);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.tarjeta-principal-dispositivo {
+  padding: 20px 18px;
+}
+
+.cabecera-instalacion-principal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.texto-empresa-principal {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #5EEAD4;
+}
+
+.titulo-instalacion-principal {
+  margin: 0;
+  font-family: var(--fuente-display);
+  font-size: 1.55rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #FFFFFF;
+}
+
+.info-instalacion-principal {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--borde);
+}
+
+.btn--grande {
+  min-height: 68px;
+  font-size: 1.2rem;
+  font-weight: 800;
+  border-radius: 14px;
+  box-shadow: 0 10px 26px rgba(13, 148, 136, 0.35);
+}
+
+.acciones-discretas-dispositivo {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(51, 65, 85, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-discreto {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--texto-micro);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-height: 38px;
+  font-family: inherit;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.btn-discreto:hover:not(:disabled) {
+  color: var(--texto-principal);
+  background-color: rgba(148, 163, 184, 0.12);
+}
+
+.btn-discreto--peligro:hover:not(:disabled) {
+  color: #FCA5A5;
+  background-color: rgba(239, 68, 68, 0.14);
+}
+
+/* Modal Teclado Numérico de PIN (4 dígitos) */
+.modal-pin {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background-color: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.modal-pin__tarjeta {
+  width: 100%;
+  max-width: 390px;
+  background-color: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: 20px;
+  padding: 22px 18px 20px;
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.modal-pin__cabecera {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.modal-pin__titulo {
+  margin: 4px 0 0;
+  font-family: var(--fuente-display);
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: #FFFFFF;
+}
+
+.modal-pin__ayuda {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--texto-micro);
+}
+
+.pin-indicadores {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 6px 0 14px;
+}
+
+.pin-punto {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #475569;
+  background-color: var(--fondo-nocturno);
+  transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.pin-punto--lleno {
+  background-color: var(--primario);
+  border-color: #2DD4BF;
+  transform: scale(1.12);
+}
+
+.pin-indicadores--error .pin-punto {
+  border-color: var(--error);
+  background-color: rgba(239, 68, 68, 0.35);
+}
+
+@keyframes sacudir-pin {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.pin-indicadores--error {
+  animation: sacudir-pin 0.34s ease;
+}
+
+.modal-pin__error {
+  margin: 0 0 12px;
+  min-height: 20px;
+  text-align: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #FCA5A5;
+}
+
+.teclado-pin {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.tecla-pin {
+  min-height: 64px;
+  border-radius: 14px;
+  border: 1px solid var(--borde);
+  background-color: var(--fondo-nocturno);
+  color: #FFFFFF;
+  font-family: var(--fuente-display);
+  font-size: 1.55rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.07s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.tecla-pin:active {
+  transform: scale(0.95);
+  background-color: var(--primario);
+  border-color: #2DD4BF;
+}
+
+.tecla-pin--accion {
+  background-color: var(--superficie-elevada);
+  color: var(--texto-secundario);
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.tecla-pin--accion:active {
+  background-color: #334155;
+  border-color: var(--borde);
+}
+
+/* Overlay de Bienvenida breve (~1.2s) */
+.overlay-bienvenida {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background-color: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+
+.overlay-bienvenida__tarjeta {
+  width: 100%;
+  max-width: 360px;
+  background-color: var(--superficie);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  border-radius: 20px;
+  padding: 28px 22px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.overlay-bienvenida__icono {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background-color: rgba(16, 185, 129, 0.2);
+  border: 2px solid var(--exito);
+  color: var(--exito);
+  font-size: 2rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.overlay-bienvenida__texto {
+  margin: 0;
+  font-family: var(--fuente-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 1.35;
+}

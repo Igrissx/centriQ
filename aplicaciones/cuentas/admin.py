@@ -17,10 +17,13 @@ class EmpresaAdmin(admin.ModelAdmin):
 
 @admin.register(Usuario)
 class UsuarioAdmin(UserAdmin):
-    list_display = ("username", "email", "empresa", "rol", "is_active")
+    list_display = ("username", "email", "empresa", "rol", "pin_ronda", "is_active")
     list_filter = ("rol", "is_active", "empresa")
     fieldsets = UserAdmin.fieldsets + (
-        ("Contexto CentriQ", {"fields": ("empresa", "rol", "rut_documento", "telefono")}),
+        (
+            "Contexto CentriQ",
+            {"fields": ("empresa", "rol", "rut_documento", "pin_ronda", "telefono")},
+        ),
     )
 
 

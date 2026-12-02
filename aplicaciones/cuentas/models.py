@@ -6,6 +6,7 @@ from typing import Any, Self
 
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 
 from aplicaciones.comun.modelos_base import GestorEmpresa, ModeloBaseTemporal
@@ -120,6 +121,18 @@ class Usuario(AbstractUser):
         default="",
         verbose_name="RUT / Documento",
     )
+    pin_ronda = models.CharField(
+        max_length=4,
+        blank=True,
+        default="",
+        validators=[
+            RegexValidator(
+                regex=r"^\d{4}$",
+                message="El PIN de ronda debe tener exactamente 4 dígitos numéricos.",
+            )
+        ],
+        verbose_name="PIN de ronda (4 dígitos)",
+    )
     telefono = models.CharField(
         max_length=30,
         blank=True,
@@ -148,6 +161,11 @@ class Usuario(AbstractUser):
                     | models.Q(empresa__isnull=False)
                 ),
                 name="chk_usuario_empresa_obligatoria_si_no_superadmin",
+            ),
+            models.UniqueConstraint(
+                fields=["empresa", "pin_ronda"],
+                condition=models.Q(rol="GUARDIA", is_active=True) & ~models.Q(pin_ronda=""),
+                name="uq_usuario_emp_pin_guardia_activo",
             ),
         ]
         indexes = [
