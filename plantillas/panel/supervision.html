@@ -15,7 +15,7 @@
   <div>
     <h1 class="pagina-encabezado__titulo">Panel de Supervisión en Vivo</h1>
     <p class="pagina-encabezado__subtitulo">
-      Seguimiento en tiempo real de marcajes QR, sincronización offline, geolocalización GPS y novedades de terreno.
+      Listado de rondas ejecutadas con seguimiento de horarios, duración, puntos escaneados, novedades y trazabilidad GPS.
     </p>
   </div>
   <div class="pagina-encabezado__acciones">
@@ -28,7 +28,7 @@
   </div>
 </section>
 
-<!-- Filtros sin recarga de página -->
+<!-- Filtros sin recarga de página vía HTMX -->
 <section class="panel-tarjeta" aria-label="Filtros de supervisión">
   <div class="panel-tarjeta__cuerpo">
     <form
@@ -40,6 +40,20 @@
       hx-indicator="#indicador-rondas-vivo"
       hx-trigger="change, submit"
     >
+      {% if es_superadmin and empresas %}
+      <div class="campo-grupo">
+        <label for="filtro-empresa" class="campo-etiqueta">Empresa</label>
+        <select id="filtro-empresa" name="empresa" class="campo-control">
+          <option value="">Todas las empresas</option>
+          {% for emp in empresas %}
+          <option value="{{ emp.id }}" {% if filtro_empresa|stringformat:"s" == emp.id|stringformat:"s" %}selected{% endif %}>
+            {{ emp }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
+
       <div class="campo-grupo">
         <label for="filtro-instalacion" class="campo-etiqueta">Instalación</label>
         <select id="filtro-instalacion" name="instalacion" class="campo-control">
@@ -76,6 +90,15 @@
       </div>
 
       <div class="campo-grupo">
+        <label for="filtro-novedad" class="campo-etiqueta">Novedades</label>
+        <select id="filtro-novedad" name="novedad" class="campo-control">
+          <option value="" {% if not filtro_novedad %}selected{% endif %}>Todas</option>
+          <option value="con" {% if filtro_novedad == "con" %}selected{% endif %}>Con novedad</option>
+          <option value="sin" {% if filtro_novedad == "sin" %}selected{% endif %}>Sin novedad</option>
+        </select>
+      </div>
+
+      <div class="campo-grupo barra-filtros__acciones">
         <button
           type="button"
           class="btn btn-primario"
@@ -86,6 +109,7 @@
         >
           Actualizar ahora
         </button>
+        <a href="/panel/supervision/" class="btn btn-secundario">Limpiar</a>
       </div>
     </form>
   </div>
@@ -95,7 +119,7 @@
 <section
   id="contenedor-rondas-vivo"
   hx-get="/panel/rondas/vivo/"
-  hx-trigger="load, every 30s"
+  hx-trigger="every 30s"
   hx-include="#filtros-supervision"
   hx-swap="innerHTML"
   hx-indicator="#indicador-rondas-vivo"

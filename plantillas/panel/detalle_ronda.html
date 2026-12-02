@@ -1,0 +1,482 @@
+{% extends "base.html" %}
+{% load static l10n %}
+
+{% block titulo %}Detalle de Ronda — {{ ronda.instalacion.nombre }} — CentriQ{% endblock %}
+{% block barra_titulo %}Detalle de Ronda Ejecutada{% endblock %}
+
+{% block head_extra %}
+<link
+  rel="stylesheet"
+  href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+  crossorigin=""
+>
+{% endblock %}
+
+{% block acciones_topbar %}
+<a href="{% url 'panel:supervision' %}" class="btn btn-sm btn-secundario">
+  ← Volver a Supervisión
+</a>
+{% endblock %}
+
+{% block contenido %}
+<!-- Encabezado de Detalle -->
+<section class="pagina-encabezado">
+  <div>
+    <div class="detalle-ronda__badges">
+      {% if ronda.estado == "FINALIZADA" %}
+        <span class="badge badge--ok"><span class="badge__punto"></span>Completada</span>
+      {% elif ronda.estado == "EN_CURSO" %}
+        <span class="badge badge--info"><span class="badge__punto"></span>En curso</span>
+      {% else %}
+        <span class="badge badge--alerta"><span class="badge__punto"></span>Incompleta</span>
+      {% endif %}
+
+      {% if ronda.tiene_novedad %}
+        <span class="badge badge--critico"><span class="badge__punto"></span>Con novedad ({{ novedades|length }})</span>
+      {% else %}
+        <span class="badge badge--ok"><span class="badge__punto"></span>Sin novedad</span>
+      {% endif %}
+
+      {% if ronda.turno %}
+        <span class="badge badge--neutro">Turno: {{ ronda.turno.inicio_programado|date:"H:i" }}–{{ ronda.turno.fin_programado|date:"H:i" }}</span>
+      {% endif %}
+    </div>
+
+    <h1 class="pagina-encabezado__titulo" style="margin-top: 0.45rem;">
+      {{ ronda.instalacion.nombre }}
+      <span class="texto-mono celda-secundaria" style="font-size: 1rem;">({{ ronda.instalacion.codigo }})</span>
+    </h1>
+    <p class="pagina-encabezado__subtitulo">
+      Guardia: <strong>{{ ronda.guardia.get_full_name|default:ronda.guardia.username }}</strong>
+      (@{{ ronda.guardia.username }}) · Empresa: <strong>{{ ronda.empresa }}</strong>
+    </p>
+  </div>
+
+  <div class="pagina-encabezado__acciones">
+    <a href="{% url 'panel:supervision' %}" class="btn btn-secundario">← Volver al listado</a>
+    <button type="button" class="btn btn-primario no-imprimir" onclick="window.print();">
+      Imprimir detalle
+    </button>
+  </div>
+</section>
+
+<!-- Tarjetas KPI Resumen de la Ronda -->
+<section class="grid-kpis" aria-label="Resumen de ejecución de la ronda">
+  <article class="tarjeta-kpi tarjeta-kpi--destacada">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Horario de ejecución</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor" style="font-size: 1.45rem;">
+        {{ ronda.iniciada_en_dispositivo|date:"H:i:s" }}
+        →
+        {% if ronda.finalizada_en_dispositivo %}
+          {{ ronda.finalizada_en_dispositivo|date:"H:i:s" }}
+        {% else %}
+          En curso
+        {% endif %}
+      </span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      Fecha: {{ ronda.iniciada_en_dispositivo|date:"d/m/Y" }} · Sinc: {{ ronda.sincronizado_en_servidor|date:"d/m H:i:s" }}
+    </div>
+  </article>
+
+  <article class="tarjeta-kpi">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Duración total</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="10" y1="2" x2="14" y2="2"/><line x1="12" y1="14" x2="15" y2="11"/><circle cx="12" cy="14" r="8"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ ronda.duracion_legible }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      Calculada desde inicio hasta término en dispositivo
+    </div>
+  </article>
+
+  <article class="tarjeta-kpi {% if ronda.puntos_esperados > 0 and ronda.puntos_marcados >= ronda.puntos_esperados %}tarjeta-kpi--ok{% else %}tarjeta-kpi--alerta{% endif %}">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Puntos escaneados</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ ronda.puntos_marcados }}/{{ ronda.puntos_esperados }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      {% if puntos_faltantes %}
+        Faltan {{ puntos_faltantes|length }} punto(s) por escanear
+      {% else %}
+        Cobertura completa de puntos activos
+      {% endif %}
+    </div>
+  </article>
+
+  <article class="tarjeta-kpi {% if ronda.tiene_novedad %}tarjeta-kpi--critico{% else %}tarjeta-kpi--ok{% endif %}">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Novedades de ronda</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ novedades|length }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      {% if ronda.tiene_novedad %}
+        Revisar incidentes y fotografías adjuntas
+      {% else %}
+        Sin incidentes reportados en este recorrido
+      {% endif %}
+    </div>
+  </article>
+</section>
+
+{% if ronda.observacion_cierre %}
+<section class="alerta-item alerta-item--info" aria-label="Observación de cierre">
+  <div>
+    <strong>Observación de cierre:</strong>
+    <span>{{ ronda.observacion_cierre }}</span>
+  </div>
+</section>
+{% endif %}
+
+<!-- Mapa Interactivo GPS con Leaflet + OpenStreetMap -->
+<section class="panel-tarjeta" aria-label="Mapa de recorrido GPS">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Recorrido GPS de la ronda</h2>
+    <div class="mapa-leyenda">
+      <span class="mapa-leyenda__item">
+        <span class="mapa-leyenda__punto mapa-leyenda__punto--normal" aria-hidden="true"></span>
+        Marcaje normal (1..N)
+      </span>
+      <span class="mapa-leyenda__item">
+        <span class="mapa-leyenda__punto mapa-leyenda__punto--alerta" aria-hidden="true"></span>
+        Atrasado
+      </span>
+      <span class="mapa-leyenda__item">
+        <span class="mapa-leyenda__punto mapa-leyenda__punto--novedad" aria-hidden="true"></span>
+        Con novedad / alerta
+      </span>
+    </div>
+  </div>
+
+  <div class="panel-tarjeta__cuerpo">
+    {% if tiene_coordenadas_mapa %}
+      <div id="aviso-gps-parcial" class="aviso-gps-parcial" hidden></div>
+      <div
+        id="mapa-ronda-leaflet"
+        class="mapa-ronda-contenedor"
+        role="region"
+        aria-label="Mapa interactivo con la ubicación GPS y orden de los puntos escaneados"
+      ></div>
+    {% else %}
+      <div class="estado-vacio">
+        <div class="estado-vacio__icono" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+        </div>
+        <div class="estado-vacio__titulo">Sin coordenadas GPS registradas en esta ronda</div>
+        <p class="estado-vacio__texto">
+          Ninguno de los marcajes o novedades de este recorrido cuenta con latitud y longitud (por ejemplo, escaneo en interior sin señal GPS o permiso desactivado).
+        </p>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Listado Cronológico de Puntos Escaneados -->
+<section class="panel-tarjeta" aria-label="Listado cronológico de marcajes">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Puntos escaneados en orden cronológico</h2>
+    <span class="badge badge--neutro">{{ marcajes|length }} marcaje(s)</span>
+  </div>
+
+  {% if marcajes %}
+  <div class="tabla-contenedor">
+    <table class="tabla-centriq">
+      <thead>
+        <tr>
+          <th>Orden</th>
+          <th>Punto QR</th>
+          <th>Horario y tramo</th>
+          <th>Validación / Red</th>
+          <th>Ubicación GPS</th>
+          <th>Evidencia y novedades</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for registro in marcajes %}
+        <tr>
+          <td>
+            {% if registro.latitud is not None and registro.longitud is not None %}
+            <button
+              type="button"
+              class="orden-marcaje-btn {% if registro.novedades.all %}orden-marcaje-btn--novedad{% endif %}"
+              data-enfocar-marcaje="{{ registro.id }}"
+              title="Ubicar punto #{{ forloop.counter }} en el mapa"
+            >
+              #{{ forloop.counter }}
+            </button>
+            {% else %}
+            <span class="orden-marcaje-badge" title="Sin coordenadas GPS">#{{ forloop.counter }}</span>
+            {% endif %}
+          </td>
+
+          <td>
+            <div class="celda-principal">
+              <span class="texto-mono">{{ registro.punto_control.codigo_interno }}</span>
+              · {{ registro.punto_control.nombre }}
+            </div>
+            {% if registro.punto_control.ubicacion_detalle %}
+            <div class="celda-secundaria">{{ registro.punto_control.ubicacion_detalle }}</div>
+            {% endif %}
+          </td>
+
+          <td>
+            <div class="celda-principal texto-mono">
+              {{ registro.registrado_en_dispositivo|date:"H:i:s" }}
+            </div>
+            <div class="celda-secundaria">
+              Sinc: {{ registro.sincronizado_en_servidor|date:"H:i:s" }}
+              · <span class="texto-mono">{{ registro.tiempo_tramo_legible }}</span>
+            </div>
+          </td>
+
+          <td>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">
+              {% if registro.estado_validacion == "VALIDO" %}
+                <span class="badge badge--ok"><span class="badge__punto"></span>Válido</span>
+              {% elif registro.estado_validacion == "ATRASADO" %}
+                <span class="badge badge--alerta"><span class="badge__punto"></span>Atrasado</span>
+              {% elif registro.estado_validacion == "FUERA_GEOCERCA" %}
+                <span class="badge badge--critico"><span class="badge__punto"></span>Fuera de geocerca</span>
+              {% elif registro.estado_validacion == "QR_INVALIDO" %}
+                <span class="badge badge--critico"><span class="badge__punto"></span>QR inválido</span>
+              {% else %}
+                <span class="badge badge--neutro">{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
+              {% endif %}
+
+              {% if registro.capturado_sin_conexion %}
+                <span class="badge badge--alerta"><span class="badge__punto"></span>Offline</span>
+              {% else %}
+                <span class="badge badge--ok"><span class="badge__punto"></span>En línea</span>
+              {% endif %}
+            </div>
+          </td>
+
+          <td>
+            {% if registro.latitud is not None and registro.longitud is not None %}
+              <a
+                href="https://www.google.com/maps?q={{ registro.latitud|unlocalize }},{{ registro.longitud|unlocalize }}"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="enlace-gps"
+              >
+                {{ registro.latitud|unlocalize|floatformat:5 }}, {{ registro.longitud|unlocalize|floatformat:5 }}
+              </a>
+              {% if registro.precision_gps_metros %}
+              <div class="celda-secundaria">Precisión ±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
+              {% endif %}
+            {% else %}
+              <span class="badge badge--neutro">Sin GPS</span>
+            {% endif %}
+          </td>
+
+          <td>
+            <div class="detalle-evidencia-celda">
+              {% if registro.evidencia_fotografica %}
+              <img
+                src="{{ registro.evidencia_fotografica.url }}"
+                alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
+                class="miniatura-evidencia"
+                data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
+                data-evidencia-titulo="Evidencia #{{ forloop.counter }} — {{ registro.punto_control.nombre }}"
+                data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i:s' }}"
+              >
+              {% endif %}
+
+              <div class="detalle-evidencia-texto">
+                {% if registro.observacion %}
+                <p class="celda-secundaria" style="color: var(--texto-principal); margin-top: 0;">
+                  {{ registro.observacion }}
+                </p>
+                {% endif %}
+
+                {% with novs_marcaje=registro.novedades.all %}
+                {% if novs_marcaje %}
+                <div class="detalle-novedades-inline">
+                  {% for nov in novs_marcaje %}
+                  <div class="novedad-inline-item">
+                    <span class="badge {% if nov.severidad == 'CRITICA' or nov.severidad == 'ALTA' %}badge--critico{% elif nov.severidad == 'MEDIA' %}badge--alerta{% else %}badge--ok{% endif %}">
+                      {{ nov.get_severidad_display|default:nov.severidad }}
+                    </span>
+                    <strong>{{ nov.titulo }}</strong>
+                    {% if nov.descripcion %}
+                    <span>— {{ nov.descripcion }}</span>
+                    {% endif %}
+                    {% if nov.evidencia_fotografica %}
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-secundario"
+                      data-evidencia-url="{{ nov.evidencia_fotografica.url }}"
+                      data-evidencia-titulo="{{ nov.titulo }}"
+                      data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ nov.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+                    >
+                      Ver foto
+                    </button>
+                    {% endif %}
+                  </div>
+                  {% endfor %}
+                </div>
+                {% endif %}
+                {% endwith %}
+
+                {% if not registro.evidencia_fotografica and not registro.observacion and not registro.novedades.all %}
+                <span class="celda-secundaria">Sin observaciones</span>
+                {% endif %}
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="panel-tarjeta__cuerpo">
+    <div class="estado-vacio">
+      <div class="estado-vacio__titulo">Sin puntos escaneados aún</div>
+      <p class="estado-vacio__texto">
+        Esta ronda fue iniciada pero aún no registra marcajes sincronizados.
+      </p>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<!-- Puntos Faltantes de la Instalación -->
+{% if puntos_faltantes %}
+<section class="panel-tarjeta" aria-label="Puntos no escaneados">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Puntos activos no escaneados en esta ronda</h2>
+    <span class="badge badge--alerta">{{ puntos_faltantes|length }} pendiente(s)</span>
+  </div>
+  <div class="panel-tarjeta__cuerpo">
+    <div class="lista-limites">
+      {% for punto in puntos_faltantes %}
+      <span class="pildora-limite">
+        <strong class="texto-mono">{{ punto.codigo_interno }}</strong> · {{ punto.nombre }}
+      </span>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<!-- Galería de Novedades de la Ronda -->
+<section class="panel-tarjeta" aria-label="Novedades de la ronda">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Novedades registradas en esta ronda</h2>
+    <span class="badge {% if novedades %}badge--critico{% else %}badge--ok{% endif %}">
+      {{ novedades|length }} novedad(es)
+    </span>
+  </div>
+  <div class="panel-tarjeta__cuerpo">
+    {% if novedades %}
+    <div class="grid-novedades">
+      {% for novedad in novedades %}
+      <article class="tarjeta-novedad {% if novedad.severidad == 'CRITICA' or novedad.severidad == 'ALTA' %}tarjeta-novedad--critica{% elif novedad.severidad == 'BAJA' %}tarjeta-novedad--baja{% endif %}">
+        <div class="tarjeta-kpi__cabecera">
+          {% if novedad.severidad == "CRITICA" or novedad.severidad == "ALTA" %}
+            <span class="badge badge--critico"><span class="badge__punto"></span>{{ novedad.get_severidad_display|default:novedad.severidad }}</span>
+          {% elif novedad.severidad == "MEDIA" %}
+            <span class="badge badge--alerta"><span class="badge__punto"></span>{{ novedad.get_severidad_display|default:"Media" }}</span>
+          {% else %}
+            <span class="badge badge--ok"><span class="badge__punto"></span>{{ novedad.get_severidad_display|default:"Baja" }}</span>
+          {% endif %}
+          <span class="celda-secundaria texto-mono">{{ novedad.registrado_en_dispositivo|date:"d/m/Y H:i:s" }}</span>
+        </div>
+
+        <div>
+          <h3 style="font-size: 0.96rem;">{{ novedad.titulo }}</h3>
+          <p class="celda-secundaria" style="margin-top: 0.3rem; color: var(--texto-secundario);">
+            {{ novedad.descripcion }}
+          </p>
+        </div>
+
+        {% if novedad.evidencia_fotografica %}
+        <img
+          src="{{ novedad.evidencia_fotografica.url }}"
+          alt="Fotografía de novedad: {{ novedad.titulo }}"
+          class="miniatura-evidencia--grande"
+          data-evidencia-url="{{ novedad.evidencia_fotografica.url }}"
+          data-evidencia-titulo="{{ novedad.titulo }}"
+          data-evidencia-detalle="{{ ronda.instalacion.nombre }} · {{ novedad.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+        >
+        {% endif %}
+
+        <div class="tarjeta-kpi__cabecera" style="margin-top: auto; padding-top: 0.4rem; border-top: 1px solid var(--borde-sutil);">
+          <span class="celda-secundaria">
+            {% if novedad.registro_ronda %}
+              Punto: <strong class="texto-mono">{{ novedad.registro_ronda.punto_control.codigo_interno }}</strong>
+            {% else %}
+              Novedad general de ronda
+            {% endif %}
+          </span>
+          {% if novedad.latitud is not None and novedad.longitud is not None %}
+          <a
+            href="https://www.google.com/maps?q={{ novedad.latitud|unlocalize }},{{ novedad.longitud|unlocalize }}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="enlace-gps"
+          >
+            Ver GPS
+          </a>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="estado-vacio">
+      <div class="estado-vacio__titulo">Sin novedades reportadas</div>
+      <p class="estado-vacio__texto">
+        Esta ronda finalizó sin incidentes ni reportes fotográficos adicionales.
+      </p>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Datos GPS serializados de forma segura para Leaflet -->
+{{ datos_mapa|json_script:"datos-mapa-ronda" }}
+{% endblock %}
+
+{% block scripts_extra %}
+<script
+  src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+  crossorigin=""
+  defer
+></script>
+<script src="{% static 'js/panel_mapa_ronda.js' %}" defer></script>
+{% endblock %}

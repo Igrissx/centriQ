@@ -1,5 +1,79 @@
 {% load l10n %}
-<!-- Rondas Ejecutadas Agrupadas (con duración, progreso y detalle desplegable de puntos) -->
+<!-- Resumen KPI de Rondas Ejecutadas -->
+{% if resumen %}
+<div class="grid-kpis" style="margin-bottom: 1.25rem;">
+  <article class="tarjeta-kpi tarjeta-kpi--destacada">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Rondas registradas</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ resumen.total_rondas|default:0 }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      Total según los filtros activos
+    </div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--ok">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Completadas</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ resumen.rondas_completadas|default:0 }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      Recorridos finalizados con todos los puntos
+    </div>
+  </article>
+
+  <article class="tarjeta-kpi tarjeta-kpi--alerta">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">En curso / Incompletas</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ resumen.rondas_en_curso|default:0 }} / {{ resumen.rondas_incompletas|default:0 }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      Activas en terreno · Cerradas incompletas
+    </div>
+  </article>
+
+  <article class="tarjeta-kpi {% if resumen.rondas_con_novedad %}tarjeta-kpi--critico{% else %}tarjeta-kpi--ok{% endif %}">
+    <div class="tarjeta-kpi__cabecera">
+      <span class="tarjeta-kpi__etiqueta">Con novedad</span>
+      <span class="tarjeta-kpi__icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </span>
+    </div>
+    <div class="tarjeta-kpi__cuerpo">
+      <span class="tarjeta-kpi__valor">{{ resumen.rondas_con_novedad|default:0 }}</span>
+    </div>
+    <div class="tarjeta-kpi__pie">
+      Rondas con incidentes o alertas reportadas
+    </div>
+  </article>
+</div>
+{% endif %}
+
+<!-- Listado Principal de Rondas Ejecutadas -->
 <div class="panel-tarjeta">
   <div class="panel-tarjeta__cabecera">
     <h2 class="panel-tarjeta__titulo">Rondas ejecutadas</h2>
@@ -12,176 +86,158 @@
     </span>
   </div>
 
-  <div class="panel-tarjeta__cuerpo lista-rondas-acordeon">
-    {% if ejecuciones_ronda %}
-      {% for ronda in ejecuciones_ronda %}
-      <details class="ronda-acordeon" {% if forloop.first %}open{% endif %}>
-        <summary class="ronda-acordeon__resumen">
-          <div class="ronda-acordeon__principal">
-            <span class="ronda-acordeon__chevron" aria-hidden="true">▸</span>
-            <div>
-              <div class="celda-principal">
-                {{ ronda.instalacion.nombre }}
-                <span class="texto-mono celda-secundaria" style="margin-left: 0.35rem;">({{ ronda.instalacion.codigo }})</span>
-              </div>
-              <div class="celda-secundaria">
-                {{ ronda.guardia.get_full_name|default:ronda.guardia.username }}
-                · Inicio {{ ronda.iniciada_en_dispositivo|date:"d/m/Y H:i" }}
-                {% if ronda.finalizada_en_dispositivo %}
-                  → Fin {{ ronda.finalizada_en_dispositivo|date:"H:i:s" }}
-                {% endif %}
-              </div>
+  {% if ejecuciones_ronda %}
+  <div class="tabla-contenedor">
+    <table class="tabla-centriq">
+      <thead>
+        <tr>
+          <th>Instalación / Ronda</th>
+          <th>Guardia</th>
+          <th>Inicio y término</th>
+          <th>Duración</th>
+          <th>Puntos</th>
+          <th>Estado</th>
+          <th>Novedad</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ronda in ejecuciones_ronda %}
+        <tr>
+          <td>
+            <div class="celda-principal">
+              {{ ronda.instalacion.nombre }}
+              <span class="texto-mono celda-secundaria">({{ ronda.instalacion.codigo }})</span>
             </div>
-          </div>
+            <div class="celda-secundaria">
+              {% if es_superadmin and ronda.empresa %}
+                <strong>{{ ronda.empresa }}</strong> ·
+              {% endif %}
+              {{ ronda.iniciada_en_dispositivo|date:"d/m/Y" }}
+              {% if ronda.turno %}
+                · Turno {{ ronda.turno.inicio_programado|date:"H:i" }}–{{ ronda.turno.fin_programado|date:"H:i" }}
+              {% endif %}
+            </div>
+          </td>
 
-          <div class="ronda-acordeon__metricas">
-            <span class="pildora-limite" title="Duración total de la ronda">
-              Duración: <strong class="texto-mono">{{ ronda.duracion_legible }}</strong>
+          <td>
+            <div class="celda-principal">{{ ronda.guardia.get_full_name|default:ronda.guardia.username }}</div>
+            <div class="celda-secundaria">@{{ ronda.guardia.username }}</div>
+          </td>
+
+          <td>
+            <div class="celda-principal texto-mono">
+              {{ ronda.iniciada_en_dispositivo|date:"H:i:s" }}
+              <span class="celda-secundaria">→</span>
+              {% if ronda.finalizada_en_dispositivo %}
+                {{ ronda.finalizada_en_dispositivo|date:"H:i:s" }}
+              {% else %}
+                <span class="celda-secundaria">En curso</span>
+              {% endif %}
+            </div>
+            <div class="celda-secundaria">
+              Sinc: {{ ronda.sincronizado_en_servidor|date:"d/m H:i" }}
+            </div>
+          </td>
+
+          <td>
+            <span class="pildora-limite texto-mono">
+              <strong>{{ ronda.duracion_legible }}</strong>
             </span>
-            <span class="pildora-limite" title="Puntos marcados sobre esperados">
-              Puntos: <strong class="texto-mono">{{ ronda.puntos_marcados }} / {{ ronda.puntos_esperados }}</strong>
+          </td>
+
+          <td>
+            <span
+              class="ronda-progreso-pildora texto-mono {% if ronda.puntos_esperados > 0 and ronda.puntos_marcados >= ronda.puntos_esperados %}ronda-progreso-pildora--completo{% elif ronda.puntos_marcados > 0 %}ronda-progreso-pildora--parcial{% else %}ronda-progreso-pildora--vacio{% endif %}"
+              title="{{ ronda.puntos_marcados }} puntos escaneados de {{ ronda.puntos_esperados }} esperados"
+            >
+              {{ ronda.puntos_marcados }}/{{ ronda.puntos_esperados }}
             </span>
+          </td>
+
+          <td>
             {% if ronda.estado == "FINALIZADA" %}
-              <span class="badge badge--ok"><span class="badge__punto"></span>Finalizada</span>
+              <span class="badge badge--ok"><span class="badge__punto"></span>Completada</span>
             {% elif ronda.estado == "EN_CURSO" %}
               <span class="badge badge--info"><span class="badge__punto"></span>En curso</span>
             {% else %}
               <span class="badge badge--alerta"><span class="badge__punto"></span>Incompleta</span>
             {% endif %}
-            <button
-              type="button"
-              class="btn btn-sm btn-peligro-contorno"
-              onclick="event.stopPropagation();"
-              hx-post="/panel/rondas/{{ ronda.id }}/eliminar/"
-              hx-target="#contenedor-rondas-vivo"
-              hx-swap="innerHTML"
-              hx-include="#filtros-supervision"
-              hx-indicator="#indicador-rondas-vivo"
-              hx-confirm="¿Eliminar esta ronda de {{ ronda.instalacion.nombre }} y todos sus marcajes?"
-              data-confirmar-titulo="Eliminar ronda"
-              data-confirmar-texto="Se eliminará permanentemente esta ronda y los {{ ronda.puntos_marcados }} marcajes asociados."
-              data-confirmar-boton="Sí, eliminar"
-              data-confirmar-tipo="peligro"
-            >
-              Eliminar
-            </button>
-          </div>
-        </summary>
+          </td>
 
-        <div class="ronda-acordeon__detalle">
-          {% with marcajes_ronda=ronda.marcajes.all %}
-          {% if marcajes_ronda %}
-          <div class="tabla-contenedor">
-            <table class="tabla-centriq">
-              <thead>
-                <tr>
-                  <th>Hora marcaje</th>
-                  <th>Punto QR</th>
-                  <th>Tramo</th>
-                  <th>Validación</th>
-                  <th>Conectividad</th>
-                  <th>Ubicación GPS</th>
-                  <th>Evidencia / Obs.</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for registro in marcajes_ronda %}
-                <tr>
-                  <td>
-                    <div class="celda-principal texto-mono">
-                      {{ registro.registrado_en_dispositivo|date:"H:i:s" }}
-                    </div>
-                    <div class="celda-secundaria">
-                      Sinc: {{ registro.sincronizado_en_servidor|date:"H:i:s" }}
-                    </div>
-                  </td>
-                  <td>
-                    <div class="celda-principal texto-mono">{{ registro.punto_control.codigo_interno }}</div>
-                    <div class="celda-secundaria">{{ registro.punto_control.nombre }}</div>
-                  </td>
-                  <td>
-                    <span class="pildora-limite texto-mono"><strong>{{ registro.tiempo_tramo_legible }}</strong></span>
-                  </td>
-                  <td>
-                    {% if registro.estado_validacion == "VALIDO" %}
-                      <span class="badge badge--ok"><span class="badge__punto"></span>Válido</span>
-                    {% elif registro.estado_validacion == "ATRASADO" %}
-                      <span class="badge badge--alerta"><span class="badge__punto"></span>Atrasado</span>
-                    {% elif registro.estado_validacion == "FUERA_GEOCERCA" %}
-                      <span class="badge badge--critico"><span class="badge__punto"></span>Fuera de geocerca</span>
-                    {% elif registro.estado_validacion == "QR_INVALIDO" %}
-                      <span class="badge badge--critico"><span class="badge__punto"></span>QR inválido</span>
-                    {% else %}
-                      <span class="badge badge--neutro">{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
-                    {% endif %}
-                  </td>
-                  <td>
-                    {% if registro.capturado_sin_conexion %}
-                      <span class="badge badge--alerta"><span class="badge__punto"></span>Offline</span>
-                    {% else %}
-                      <span class="badge badge--ok"><span class="badge__punto"></span>En línea</span>
-                    {% endif %}
-                  </td>
-                  <td>
-                    {% if registro.latitud is not None and registro.longitud is not None %}
-                      <a
-                        href="https://www.google.com/maps?q={{ registro.latitud|unlocalize }},{{ registro.longitud|unlocalize }}"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="enlace-gps"
-                      >
-                        {{ registro.latitud|unlocalize }}, {{ registro.longitud|unlocalize }}
-                      </a>
-                      {% if registro.precision_gps_metros %}
-                      <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
-                      {% endif %}
-                    {% else %}
-                      <span class="celda-secundaria">Sin GPS</span>
-                    {% endif %}
-                  </td>
-                  <td>
-                    <div style="display: flex; align-items: center; gap: 0.6rem;">
-                      {% if registro.evidencia_fotografica %}
-                      <img
-                        src="{{ registro.evidencia_fotografica.url }}"
-                        alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
-                        class="miniatura-evidencia"
-                        data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
-                        data-evidencia-titulo="Evidencia — {{ registro.punto_control.nombre }}"
-                        data-evidencia-detalle="{{ registro.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
-                      >
-                      {% endif %}
-                      {% if registro.observacion %}
-                        <span class="celda-secundaria" style="max-width: 200px;">{{ registro.observacion }}</span>
-                      {% elif not registro.evidencia_fotografica %}
-                        <span class="celda-secundaria">—</span>
-                      {% endif %}
-                    </div>
-                  </td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-          {% else %}
-          <p class="celda-secundaria" style="padding: 1rem 1.25rem;">
-            Ronda iniciada sin puntos marcados todavía.
-          </p>
-          {% endif %}
-          {% endwith %}
-        </div>
-      </details>
-      {% endfor %}
-    {% endif %}
+          <td>
+            {% if ronda.tiene_novedad %}
+              <span class="badge badge--critico" title="Esta ronda registra novedades de terreno">
+                <span class="badge__punto"></span>
+                Con novedad{% if ronda.total_novedades %} ({{ ronda.total_novedades }}){% endif %}
+              </span>
+            {% else %}
+              <span class="badge badge--ok">
+                <span class="badge__punto"></span>
+                Sin novedad
+              </span>
+            {% endif %}
+          </td>
 
-    {% if registros_sin_ronda %}
+          <td>
+            <div class="acciones-fila">
+              <a
+                href="{% url 'panel:detalle_ronda' ronda.id %}"
+                class="btn btn-sm btn-primario"
+                title="Abrir detalle de la ronda y mapa GPS"
+              >
+                Ver detalle
+              </a>
+              {% if not es_superadmin %}
+              <button
+                type="button"
+                class="btn btn-sm btn-peligro-contorno"
+                hx-post="/panel/rondas/{{ ronda.id }}/eliminar/"
+                hx-target="#contenedor-rondas-vivo"
+                hx-swap="innerHTML"
+                hx-include="#filtros-supervision"
+                hx-indicator="#indicador-rondas-vivo"
+                hx-confirm="¿Eliminar esta ronda de {{ ronda.instalacion.nombre }} y todos sus marcajes?"
+                data-confirmar-titulo="Eliminar ronda"
+                data-confirmar-texto="Se eliminará permanentemente esta ronda y los {{ ronda.puntos_marcados }} marcajes asociados."
+                data-confirmar-boton="Sí, eliminar"
+                data-confirmar-tipo="peligro"
+              >
+                Eliminar
+              </button>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif not registros_sin_ronda %}
+  <div class="panel-tarjeta__cuerpo">
+    <div class="estado-vacio">
+      <div class="estado-vacio__icono" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+        </svg>
+      </div>
+      <div class="estado-vacio__titulo">Sin rondas registradas para este filtro</div>
+      <p class="estado-vacio__texto">
+        Cuando los guardias inicien una ronda y escaneen puntos QR, cada recorrido aparecerá aquí con sus horarios, duración, novedades y acceso al mapa GPS.
+      </p>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if registros_sin_ronda %}
+  <div class="panel-tarjeta__cuerpo" style="border-top: 1px solid var(--borde-sutil);">
     <details class="ronda-acordeon" {% if not ejecuciones_ronda %}open{% endif %}>
       <summary class="ronda-acordeon__resumen">
         <div class="ronda-acordeon__principal">
           <span class="ronda-acordeon__chevron" aria-hidden="true">▸</span>
           <div>
-            <div class="celda-principal">Marcajes anteriores sin ronda agrupada</div>
-            <div class="celda-secundaria">Registros individuales capturados antes de activar inicio/fin de ronda</div>
+            <div class="celda-principal">Marcajes históricos sin ronda agrupada</div>
+            <div class="celda-secundaria">Registros individuales capturados antes de agrupar rondas</div>
           </div>
         </div>
         <div class="ronda-acordeon__metricas">
@@ -200,7 +256,7 @@
                 <th>Conectividad</th>
                 <th>Ubicación GPS</th>
                 <th>Evidencia / Obs.</th>
-                <th>Acciones</th>
+                {% if not es_superadmin %}<th>Acciones</th>{% endif %}
               </tr>
             </thead>
             <tbody>
@@ -265,6 +321,7 @@
                     {% endif %}
                   </div>
                 </td>
+                {% if not es_superadmin %}
                 <td>
                   <button
                     type="button"
@@ -276,13 +333,14 @@
                     hx-indicator="#indicador-rondas-vivo"
                     hx-confirm="¿Eliminar el marcaje {{ registro.punto_control.codigo_interno }}?"
                     data-confirmar-titulo="Eliminar marcaje"
-                    data-confirmar-texto="Se eliminará este registro de marcaje de prueba."
+                    data-confirmar-texto="Se eliminará este registro de marcaje."
                     data-confirmar-boton="Sí, eliminar"
                     data-confirmar-tipo="peligro"
                   >
                     Eliminar
                   </button>
                 </td>
+                {% endif %}
               </tr>
               {% endfor %}
             </tbody>
@@ -290,22 +348,8 @@
         </div>
       </div>
     </details>
-    {% endif %}
-
-    {% if not ejecuciones_ronda and not registros_sin_ronda %}
-    <div class="estado-vacio">
-      <div class="estado-vacio__icono" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-        </svg>
-      </div>
-      <div class="estado-vacio__titulo">Sin rondas registradas para este filtro</div>
-      <p class="estado-vacio__texto">
-        Cuando los guardias inicien una ronda y escaneen puntos QR, cada recorrido aparecerá aquí agrupado con su duración y tiempos entre puntos.
-      </p>
-    </div>
-    {% endif %}
   </div>
+  {% endif %}
 </div>
 
 <!-- Visor de Novedades con Fotografía -->
@@ -352,16 +396,23 @@
           <span class="celda-secundaria">
             {{ novedad.instalacion.nombre }} · {{ novedad.guardia.get_full_name|default:novedad.guardia.username }}
           </span>
-          {% if novedad.latitud is not None and novedad.longitud is not None %}
-          <a
-            href="https://www.google.com/maps?q={{ novedad.latitud|unlocalize }},{{ novedad.longitud|unlocalize }}"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="enlace-gps"
-          >
-            Ver GPS
-          </a>
-          {% endif %}
+          <div style="display: inline-flex; align-items: center; gap: 0.45rem;">
+            {% if novedad.ejecucion_ronda_id %}
+            <a href="{% url 'panel:detalle_ronda' novedad.ejecucion_ronda_id %}" class="enlace-gps">
+              Ver ronda
+            </a>
+            {% endif %}
+            {% if novedad.latitud is not None and novedad.longitud is not None %}
+            <a
+              href="https://www.google.com/maps?q={{ novedad.latitud|unlocalize }},{{ novedad.longitud|unlocalize }}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="enlace-gps"
+            >
+              Ver GPS
+            </a>
+            {% endif %}
+          </div>
         </div>
       </article>
       {% endfor %}

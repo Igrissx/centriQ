@@ -15,7 +15,8 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import Count, Prefetch, Q
+from django.http import Http404
 from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 
@@ -328,6 +329,7 @@ def sincronizar_lote_movil(
     resumen = {
         "rondas_creadas": 0,
         "rondas_actualizadas": 0,
+        "rondas_duplicadas": 0,
         "rondas_rechazadas": 0,
         "marcajes_creados": 0,
         "marcajes_duplicados": 0,
@@ -338,6 +340,11 @@ def sincronizar_lote_movil(
     }
 
     estados_turno_vigente = [Turno.Estado.PROGRAMADO, Turno.Estado.EN_CURSO]
+    estados_terminales_ronda = {
+        EjecucionRonda.Estado.FINALIZADA,
+        EjecucionRonda.Estado.INCOMPLETA,
+    }
+    rondas_tocadas_ids: set[uuid.UUID] = set()
 
     # 1. Procesar ejecuciones de ronda (inicio, estado, duración y cierre)
     for ronda_item in datos_validados.get("rondas", []):
@@ -416,8 +423,45 @@ def sincronizar_lote_movil(
                     }
                 )
                 continue
+
+            nuevo_estado = ronda_item.get("estado", existente_ronda.estado)
+            degrada_estado = (
+                existente_ronda.estado in estados_terminales_ronda
+                and nuevo_estado == EjecucionRonda.Estado.EN_CURSO
+            ) or (
+                existente_ronda.estado == EjecucionRonda.Estado.FINALIZADA
+                and nuevo_estado == EjecucionRonda.Estado.INCOMPLETA
+            )
+            sin_cambios_terminales = (
+                existente_ronda.estado in estados_terminales_ronda
+                and nuevo_estado == existente_ronda.estado
+                and (
+                    finalizada is None
+                    or finalizada == existente_ronda.finalizada_en_dispositivo
+                )
+                and (
+                    not ronda_item.get("observacion_cierre")
+                    or ronda_item["observacion_cierre"] == existente_ronda.observacion_cierre
+                )
+                and int(ronda_item.get("puntos_marcados") or 0) <= existente_ronda.puntos_marcados
+            )
+            if degrada_estado or sin_cambios_terminales:
+                rondas_por_uuid[str(uuid_ronda)] = existente_ronda
+                rondas_tocadas_ids.add(existente_ronda.id)
+                resumen["rondas_duplicadas"] += 1
+                resultados_rondas.append(
+                    {
+                        "uuid_cliente": str(uuid_ronda),
+                        "estado": "DUPLICADO_IDEMPOTENTE",
+                        "id_servidor": str(existente_ronda.id),
+                        "estado_validacion": existente_ronda.estado,
+                        "motivo_rechazo": None,
+                    }
+                )
+                continue
+
             with transaction.atomic():
-                existente_ronda.estado = ronda_item.get("estado", existente_ronda.estado)
+                existente_ronda.estado = nuevo_estado
                 if finalizada is not None:
                     existente_ronda.finalizada_en_dispositivo = finalizada
                 if duracion is not None:
@@ -441,6 +485,7 @@ def sincronizar_lote_movil(
                     ]
                 )
             rondas_por_uuid[str(uuid_ronda)] = existente_ronda
+            rondas_tocadas_ids.add(existente_ronda.id)
             resumen["rondas_actualizadas"] += 1
             resultados_rondas.append(
                 {
@@ -478,7 +523,8 @@ def sincronizar_lote_movil(
             )
             if duplicada_ronda is not None:
                 rondas_por_uuid[str(uuid_ronda)] = duplicada_ronda
-                resumen["rondas_actualizadas"] += 1
+                rondas_tocadas_ids.add(duplicada_ronda.id)
+                resumen["rondas_duplicadas"] += 1
                 resultados_rondas.append(
                     {
                         "uuid_cliente": str(uuid_ronda),
@@ -491,6 +537,7 @@ def sincronizar_lote_movil(
             continue
 
         rondas_por_uuid[str(uuid_ronda)] = nueva_ronda
+        rondas_tocadas_ids.add(nueva_ronda.id)
         resumen["rondas_creadas"] += 1
         resultados_rondas.append(
             {
@@ -523,6 +570,8 @@ def sincronizar_lote_movil(
                 )
                 continue
             marcajes_por_uuid[str(uuid_cli)] = existente
+            if existente.ejecucion_ronda_id:
+                rondas_tocadas_ids.add(existente.ejecucion_ronda_id)
             resumen["marcajes_duplicados"] += 1
             resultados_marcajes.append(
                 {
@@ -731,6 +780,7 @@ def sincronizar_lote_movil(
                     sincronizado_en_servidor=ahora_servidor,
                 )
                 if ejecucion_asociada is not None:
+                    rondas_tocadas_ids.add(ejecucion_asociada.id)
                     total_distintos = (
                         RegistroRonda.objects.por_empresa(empresa)
                         .filter(ejecucion_ronda=ejecucion_asociada)
@@ -804,6 +854,8 @@ def sincronizar_lote_movil(
                     }
                 )
                 continue
+            if existente_nov.ejecucion_ronda_id:
+                rondas_tocadas_ids.add(existente_nov.ejecucion_ronda_id)
             resumen["novedades_duplicadas"] += 1
             resultados_novedades.append(
                 {
@@ -924,15 +976,23 @@ def sincronizar_lote_movil(
         ejecucion_nov: EjecucionRonda | None = None
         if nov.get("ejecucion_ronda_uuid_cliente"):
             clave_ejr = str(nov["ejecucion_ronda_uuid_cliente"])
-            ejecucion_nov = rondas_por_uuid.get(clave_ejr) or (
-                EjecucionRonda.objects.por_empresa(empresa)
-                .filter(
-                    uuid_cliente=nov["ejecucion_ronda_uuid_cliente"],
-                    instalacion=instalacion,
-                    guardia=usuario,
+            candidata_nov_ejr = rondas_por_uuid.get(clave_ejr)
+            if (
+                candidata_nov_ejr is not None
+                and candidata_nov_ejr.instalacion_id == instalacion.id
+                and candidata_nov_ejr.guardia_id == usuario.id
+            ):
+                ejecucion_nov = candidata_nov_ejr
+            else:
+                ejecucion_nov = (
+                    EjecucionRonda.objects.por_empresa(empresa)
+                    .filter(
+                        uuid_cliente=nov["ejecucion_ronda_uuid_cliente"],
+                        instalacion=instalacion,
+                        guardia=usuario,
+                    )
+                    .first()
                 )
-                .first()
-            )
         elif registro_asociado is not None:
             ejecucion_nov = registro_asociado.ejecucion_ronda
 
@@ -970,6 +1030,8 @@ def sincronizar_lote_movil(
                 .first()
             )
             if duplicada is not None:
+                if duplicada.ejecucion_ronda_id:
+                    rondas_tocadas_ids.add(duplicada.ejecucion_ronda_id)
                 resumen["novedades_duplicadas"] += 1
                 resultados_novedades.append(
                     {
@@ -993,6 +1055,9 @@ def sincronizar_lote_movil(
                 )
             continue
 
+        if ejecucion_nov is not None:
+            rondas_tocadas_ids.add(ejecucion_nov.id)
+
         resumen["novedades_creadas"] += 1
         resultados_novedades.append(
             {
@@ -1004,6 +1069,9 @@ def sincronizar_lote_movil(
             }
         )
 
+    for ronda_id in rondas_tocadas_ids:
+        _recalcular_metricas_ejecucion_ronda(empresa, ronda_id)
+
     return RespuestaSincronizarMovil(
         sincronizado_en_servidor=ahora_servidor.isoformat(),
         resumen=resumen,
@@ -1011,6 +1079,65 @@ def sincronizar_lote_movil(
         marcajes=resultados_marcajes,
         novedades=resultados_novedades,
     )
+
+
+def _recalcular_metricas_ejecucion_ronda(empresa: Empresa, ronda_id: uuid.UUID) -> None:
+    """Recalcula en servidor puntos escaneados, duración y ``tiene_novedad`` de una ronda."""
+    with transaction.atomic():
+        ronda = (
+            EjecucionRonda.objects.por_empresa(empresa)
+            .filter(id=ronda_id)
+            .first()
+        )
+        if ronda is None:
+            return
+
+        # Vincular novedades que apuntan a un marcaje de esta ronda pero sin ejecucion_ronda
+        NovedadRonda.objects.por_empresa(empresa).filter(
+            ejecucion_ronda__isnull=True,
+            registro_ronda__ejecucion_ronda=ronda,
+        ).update(ejecucion_ronda=ronda)
+
+        total_distintos = (
+            RegistroRonda.objects.por_empresa(empresa)
+            .filter(ejecucion_ronda=ronda)
+            .values("punto_control_id")
+            .distinct()
+            .count()
+        )
+        nuevos_puntos = max(ronda.puntos_marcados, total_distintos)
+
+        nueva_duracion = ronda.duracion_segundos
+        if (
+            nueva_duracion is None
+            and ronda.finalizada_en_dispositivo is not None
+            and ronda.finalizada_en_dispositivo >= ronda.iniciada_en_dispositivo
+        ):
+            nueva_duracion = max(
+                0,
+                int((ronda.finalizada_en_dispositivo - ronda.iniciada_en_dispositivo).total_seconds()),
+            )
+
+        tiene_nov = (
+            NovedadRonda.objects.por_empresa(empresa)
+            .filter(Q(ejecucion_ronda=ronda) | Q(registro_ronda__ejecucion_ronda=ronda))
+            .exists()
+        )
+
+        campos_actualizar: list[str] = []
+        if nuevos_puntos != ronda.puntos_marcados:
+            ronda.puntos_marcados = nuevos_puntos
+            campos_actualizar.append("puntos_marcados")
+        if nueva_duracion != ronda.duracion_segundos:
+            ronda.duracion_segundos = nueva_duracion
+            campos_actualizar.append("duracion_segundos")
+        if tiene_nov != ronda.tiene_novedad:
+            ronda.tiene_novedad = tiene_nov
+            campos_actualizar.append("tiene_novedad")
+
+        if campos_actualizar:
+            campos_actualizar.append("actualizado_en")
+            ronda.save(update_fields=campos_actualizar)
 
 
 def procesar_lote_rondas(
@@ -1133,36 +1260,59 @@ def eliminar_registro_ronda_empresa(
 
 
 def obtener_rondas_en_vivo(
-    empresa: Empresa,
+    empresa: Empresa | None,
     *,
     instalacion_id: str = "",
     guardia_id: str = "",
     fecha: str = "",
+    novedad: str = "",
     limite: int = 100,
+    permitir_todas_empresas: bool = False,
 ) -> dict[str, Any]:
-    """Obtiene ejecuciones de rondas, marcajes y novedades filtrados estrictamente por ``empresa``."""
+    """Obtiene ejecuciones de rondas, marcajes y novedades aislados por ``empresa``.
+
+    Si ``empresa`` es ``None``, solo se permite cuando ``permitir_todas_empresas=True``
+    (uso exclusivo de ``SuperAdministrador``) acotado a empresas activas.
+    """
+    if empresa is None and not permitir_todas_empresas:
+        raise PermissionDenied("Se requiere una empresa activa para consultar rondas.")
+
+    if empresa is not None:
+        base_ejecuciones = EjecucionRonda.objects.por_empresa(empresa)
+        base_registros = RegistroRonda.objects.por_empresa(empresa)
+        base_novedades = NovedadRonda.objects.por_empresa(empresa)
+    else:
+        base_ejecuciones = EjecucionRonda.objects.filter(empresa__activa=True)
+        base_registros = RegistroRonda.objects.filter(empresa__activa=True)
+        base_novedades = NovedadRonda.objects.filter(empresa__activa=True)
+
     ejecuciones_qs = (
-        EjecucionRonda.objects.por_empresa(empresa)
-        .select_related("instalacion", "guardia", "turno")
+        base_ejecuciones
+        .select_related("empresa", "instalacion", "guardia", "turno")
+        .annotate(total_novedades=Count("novedades", distinct=True))
         .prefetch_related(
             Prefetch(
                 "marcajes",
-                queryset=RegistroRonda.objects.por_empresa(empresa)
+                queryset=base_registros
                 .select_related("punto_control")
-                .order_by("registrado_en_dispositivo"),
-            )
+                .order_by("registrado_en_dispositivo", "creado_en", "id"),
+            ),
+            Prefetch(
+                "novedades",
+                queryset=base_novedades.order_by("registrado_en_dispositivo", "creado_en", "id"),
+            ),
         )
         .order_by("-iniciada_en_dispositivo")
     )
     registros_qs = (
-        RegistroRonda.objects.por_empresa(empresa)
-        .select_related("instalacion", "punto_control", "guardia", "turno", "ejecucion_ronda")
+        base_registros
+        .select_related("empresa", "instalacion", "punto_control", "guardia", "turno", "ejecucion_ronda")
         .prefetch_related("novedades")
         .order_by("-registrado_en_dispositivo")
     )
     novedades_qs = (
-        NovedadRonda.objects.por_empresa(empresa)
-        .select_related("instalacion", "guardia", "turno", "registro_ronda", "ejecucion_ronda")
+        base_novedades
+        .select_related("empresa", "instalacion", "guardia", "turno", "registro_ronda", "ejecucion_ronda")
         .order_by("-registrado_en_dispositivo")
     )
 
@@ -1184,6 +1334,12 @@ def obtener_rondas_en_vivo(
         registros_qs = registros_qs.filter(registrado_en_dispositivo__date=fecha_obj)
         novedades_qs = novedades_qs.filter(registrado_en_dispositivo__date=fecha_obj)
 
+    filtro_novedad = (novedad or "").strip().lower()
+    if filtro_novedad == "con":
+        ejecuciones_qs = ejecuciones_qs.filter(tiene_novedad=True)
+    elif filtro_novedad == "sin":
+        ejecuciones_qs = ejecuciones_qs.filter(tiene_novedad=False)
+
     ejecuciones_ronda = list(ejecuciones_qs[:50])
     registros = list(registros_qs[:limite])
     registros_sin_ronda = [r for r in registros if r.ejecucion_ronda_id is None]
@@ -1195,6 +1351,17 @@ def obtener_rondas_en_vivo(
         "registros_sin_ronda": registros_sin_ronda,
         "novedades": novedades,
         "resumen": {
+            "total_rondas": len(ejecuciones_ronda),
+            "rondas_completadas": sum(
+                1 for r in ejecuciones_ronda if r.estado == EjecucionRonda.Estado.FINALIZADA
+            ),
+            "rondas_incompletas": sum(
+                1 for r in ejecuciones_ronda if r.estado == EjecucionRonda.Estado.INCOMPLETA
+            ),
+            "rondas_en_curso": sum(
+                1 for r in ejecuciones_ronda if r.estado == EjecucionRonda.Estado.EN_CURSO
+            ),
+            "rondas_con_novedad": sum(1 for r in ejecuciones_ronda if r.tiene_novedad),
             "total_registros": len(registros),
             "validos": sum(
                 1 for r in registros if r.estado_validacion == RegistroRonda.EstadoValidacion.VALIDO
@@ -1219,6 +1386,169 @@ def obtener_rondas_en_vivo(
             ),
         },
         "actualizado_en": timezone.now(),
+    }
+
+
+def obtener_detalle_ronda(
+    ronda_id: uuid.UUID,
+    *,
+    empresa: Empresa | None,
+    permitir_todas_empresas: bool = False,
+) -> dict[str, Any]:
+    """Obtiene el detalle completo y datos GPS seguros para Leaflet de una ``EjecucionRonda``.
+
+    Aplica aislamiento multi-empresa estricto (anti-IDOR): si la ronda no existe o pertenece
+    a otra empresa lanza ``Http404``.
+    """
+    if empresa is None and not permitir_todas_empresas:
+        raise PermissionDenied("Se requiere una empresa activa para consultar el detalle de ronda.")
+
+    if empresa is not None:
+        ronda = (
+            EjecucionRonda.objects.por_empresa(empresa)
+            .select_related("empresa", "instalacion", "guardia", "turno")
+            .filter(id=ronda_id)
+            .first()
+        )
+    else:
+        ronda = (
+            EjecucionRonda.objects.select_related("empresa", "instalacion", "guardia", "turno")
+            .filter(id=ronda_id, empresa__activa=True)
+            .first()
+        )
+
+    if ronda is None:
+        raise Http404("La ronda solicitada no existe.")
+
+    empresa_ronda = ronda.empresa
+    marcajes = list(
+        RegistroRonda.objects.por_empresa(empresa_ronda)
+        .filter(ejecucion_ronda=ronda)
+        .select_related("punto_control")
+        .prefetch_related(
+            Prefetch(
+                "novedades",
+                queryset=NovedadRonda.objects.por_empresa(empresa_ronda).order_by(
+                    "registrado_en_dispositivo", "creado_en", "id"
+                ),
+            )
+        )
+        .order_by("registrado_en_dispositivo", "creado_en", "id")
+    )
+    novedades = list(
+        NovedadRonda.objects.por_empresa(empresa_ronda)
+        .filter(Q(ejecucion_ronda=ronda) | Q(registro_ronda__ejecucion_ronda=ronda))
+        .select_related("registro_ronda", "registro_ronda__punto_control")
+        .distinct()
+        .order_by("registrado_en_dispositivo", "creado_en", "id")
+    )
+
+    puntos_escaneados_ids = {m.punto_control_id for m in marcajes}
+    puntos_faltantes = list(
+        PuntoControl.objects.por_empresa(empresa_ronda)
+        .filter(instalacion=ronda.instalacion, activo=True)
+        .exclude(id__in=puntos_escaneados_ids)
+        .order_by("orden_secuencial", "nombre")
+    )
+
+    marcajes_mapa: list[dict[str, Any]] = []
+    marcaje_ids: set[uuid.UUID] = set()
+    for orden, marcaje in enumerate(marcajes, start=1):
+        marcaje_ids.add(marcaje.id)
+        novedades_marcaje = [
+            {
+                "id": str(nov.id),
+                "titulo": nov.titulo,
+                "descripcion": nov.descripcion,
+                "severidad": nov.severidad,
+                "severidad_etiqueta": nov.get_severidad_display(),
+                "foto_url": nov.evidencia_fotografica.url if nov.evidencia_fotografica else None,
+                "hora_legible": timezone.localtime(nov.registrado_en_dispositivo).strftime("%H:%M:%S"),
+            }
+            for nov in marcaje.novedades.all()
+        ]
+        tiene_gps = marcaje.latitud is not None and marcaje.longitud is not None
+        marcajes_mapa.append(
+            {
+                "orden": orden,
+                "id": str(marcaje.id),
+                "punto_codigo": marcaje.punto_control.codigo_interno,
+                "punto_nombre": marcaje.punto_control.nombre,
+                "latitud": float(marcaje.latitud) if marcaje.latitud is not None else None,
+                "longitud": float(marcaje.longitud) if marcaje.longitud is not None else None,
+                "precision_gps_metros": (
+                    float(marcaje.precision_gps_metros)
+                    if marcaje.precision_gps_metros is not None
+                    else None
+                ),
+                "tiene_gps": tiene_gps,
+                "hora_dispositivo_legible": timezone.localtime(
+                    marcaje.registrado_en_dispositivo
+                ).strftime("%H:%M:%S"),
+                "hora_servidor_legible": timezone.localtime(
+                    marcaje.sincronizado_en_servidor
+                ).strftime("%H:%M:%S"),
+                "tiempo_tramo_legible": marcaje.tiempo_tramo_legible,
+                "estado_validacion": marcaje.estado_validacion,
+                "estado_validacion_etiqueta": marcaje.get_estado_validacion_display(),
+                "capturado_sin_conexion": bool(marcaje.capturado_sin_conexion),
+                "observacion": marcaje.observacion,
+                "foto_url": marcaje.evidencia_fotografica.url if marcaje.evidencia_fotografica else None,
+                "tiene_novedad": bool(novedades_marcaje),
+                "novedades": novedades_marcaje,
+            }
+        )
+
+    novedades_sin_marcaje = [
+        {
+            "id": str(nov.id),
+            "titulo": nov.titulo,
+            "descripcion": nov.descripcion,
+            "severidad": nov.severidad,
+            "severidad_etiqueta": nov.get_severidad_display(),
+            "latitud": float(nov.latitud) if nov.latitud is not None else None,
+            "longitud": float(nov.longitud) if nov.longitud is not None else None,
+            "foto_url": nov.evidencia_fotografica.url if nov.evidencia_fotografica else None,
+            "hora_legible": timezone.localtime(nov.registrado_en_dispositivo).strftime("%H:%M:%S"),
+        }
+        for nov in novedades
+        if nov.registro_ronda_id is None or nov.registro_ronda_id not in marcaje_ids
+    ]
+
+    tiene_coordenadas_mapa = any(m["tiene_gps"] for m in marcajes_mapa) or any(
+        n["latitud"] is not None and n["longitud"] is not None for n in novedades_sin_marcaje
+    )
+
+    instalacion = ronda.instalacion
+    datos_mapa: dict[str, Any] = {
+        "ronda_id": str(ronda.id),
+        "instalacion": {
+            "nombre": instalacion.nombre,
+            "codigo": instalacion.codigo,
+            "latitud": (
+                float(instalacion.latitud_referencia)
+                if instalacion.latitud_referencia is not None
+                else None
+            ),
+            "longitud": (
+                float(instalacion.longitud_referencia)
+                if instalacion.longitud_referencia is not None
+                else None
+            ),
+            "radio_geocerca_metros": instalacion.radio_geocerca_metros,
+        },
+        "marcajes": marcajes_mapa,
+        "novedades_sin_marcaje": novedades_sin_marcaje,
+    }
+
+    return {
+        "empresa": empresa_ronda,
+        "ronda": ronda,
+        "marcajes": marcajes,
+        "novedades": novedades,
+        "puntos_faltantes": puntos_faltantes,
+        "tiene_coordenadas_mapa": tiene_coordenadas_mapa,
+        "datos_mapa": datos_mapa,
     }
 
 

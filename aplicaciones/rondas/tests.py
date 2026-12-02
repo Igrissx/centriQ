@@ -17,7 +17,13 @@ from rest_framework.test import APIClient
 from aplicaciones.contratos.models import ContratoEmpresa, PlanSuscripcion
 from aplicaciones.cuentas.models import AuditoriaAccion, Empresa, Usuario
 from aplicaciones.operaciones.models import Instalacion, PuntoControl, Turno
-from aplicaciones.rondas.models import NovedadRonda, RegistroRonda
+from aplicaciones.rondas.models import (
+    EjecucionRonda,
+    MarcajeRonda,
+    NovedadRonda,
+    RegistroRonda,
+    RondaEjecutada,
+)
 
 
 def _crear_imagen_base64(formato: str = "JPEG") -> str:
@@ -351,3 +357,324 @@ class ApiMovilSeguridadYContratoTests(TestCase):
         self.assertEqual(nov.registro_ronda_id, reg.id)
         self.assertEqual(RegistroRonda.objects.por_empresa(self.empresa_b).count(), 0)
         self.assertEqual(NovedadRonda.objects.por_empresa(self.empresa_b).count(), 0)
+
+    def test_rondas_consecutivas_mismo_dia_alias_completada_recalculo_y_no_degradacion(self) -> None:
+        self.assertIs(RondaEjecutada, EjecucionRonda)
+        self.assertIs(MarcajeRonda, RegistroRonda)
+
+        punto_a2 = PuntoControl.objects.create(
+            empresa=self.empresa_a,
+            instalacion=self.instalacion_a,
+            codigo_interno="PTO-02",
+            nombre="Bodega Trasera",
+            orden_secuencial=2,
+            latitud=Decimal("-33.366600"),
+            longitud=Decimal("-70.728800"),
+            requiere_foto=False,
+        )
+
+        ahora = timezone.now()
+        foto_b64 = _crear_imagen_base64("JPEG")
+
+        # Ronda 1: 2 puntos + 1 novedad (sin ejecucion_ronda_uuid_cliente -> debe heredar de registro_ronda)
+        uuid_ronda_1 = str(uuid.uuid4())
+        uuid_m1 = str(uuid.uuid4())
+        uuid_m2 = str(uuid.uuid4())
+        uuid_nov_1 = str(uuid.uuid4())
+
+        inicio_r1 = ahora - timedelta(minutes=15)
+        fin_r1 = ahora - timedelta(minutes=10)  # 300 segundos exactos
+
+        lote_r1 = {
+            "dispositivo_id": "pwa-consecutiva-01",
+            "enviado_en_dispositivo": ahora.isoformat(),
+            "rondas": [
+                {
+                    "uuid_cliente": uuid_ronda_1,
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "turno_id": str(self.turno_a.id),
+                    "estado": "COMPLETADA",  # alias normalizado a FINALIZADA
+                    "iniciada_en_dispositivo": inicio_r1.isoformat(),
+                    "finalizada_en_dispositivo": fin_r1.isoformat(),
+                    "puntos_esperados": 2,
+                    "puntos_marcados": 0,  # servidor debe recalcular a 2
+                }
+            ],
+            "marcajes": [
+                {
+                    "uuid_cliente": uuid_m1,
+                    "ejecucion_ronda_uuid_cliente": uuid_ronda_1,
+                    "turno_id": str(self.turno_a.id),
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "punto_control_id": str(self.punto_a.id),
+                    "qr_escaneado": self.punto_a.codigo_qr_firmado,
+                    "latitud": "-33.366500",
+                    "longitud": "-70.728900",
+                    "precision_gps_metros": 8.0,
+                    "evidencia_base64": foto_b64,
+                    "evidencia_mime": "image/jpeg",
+                    "registrado_en_dispositivo": (inicio_r1 + timedelta(minutes=1)).isoformat(),
+                },
+                {
+                    "uuid_cliente": uuid_m2,
+                    "ejecucion_ronda_uuid_cliente": uuid_ronda_1,
+                    "turno_id": str(self.turno_a.id),
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "punto_control_id": str(punto_a2.id),
+                    "qr_escaneado": punto_a2.codigo_qr_firmado,
+                    "latitud": "-33.366600",
+                    "longitud": "-70.728800",
+                    "precision_gps_metros": 6.5,
+                    "registrado_en_dispositivo": (inicio_r1 + timedelta(minutes=4)).isoformat(),
+                },
+            ],
+            "novedades": [
+                {
+                    "uuid_cliente": uuid_nov_1,
+                    "turno_id": str(self.turno_a.id),
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "registro_ronda_uuid_cliente": uuid_m2,
+                    "severidad": "ALTA",
+                    "titulo": "Candado abierto",
+                    "descripcion": "Se detectó candado suelto en bodega trasera.",
+                    "registrado_en_dispositivo": (inicio_r1 + timedelta(minutes=4, seconds=20)).isoformat(),
+                }
+            ],
+        }
+
+        resp1 = self.cliente.post(reverse("rondas:movil_sincronizar"), lote_r1, format="json")
+        self.assertEqual(resp1.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp1.data["resumen"]["rondas_creadas"], 1)
+        self.assertEqual(resp1.data["resumen"]["marcajes_creados"], 2)
+        self.assertEqual(resp1.data["resumen"]["novedades_creadas"], 1)
+
+        ronda1 = EjecucionRonda.objects.por_empresa(self.empresa_a).get(uuid_cliente=uuid_ronda_1)
+        self.assertEqual(ronda1.estado, EjecucionRonda.Estado.FINALIZADA)
+        self.assertEqual(ronda1.get_estado_display(), "Completada")
+        self.assertEqual(ronda1.duracion_segundos, 300)
+        self.assertEqual(ronda1.puntos_marcados, 2)
+        self.assertEqual(ronda1.cantidad_puntos_escaneados, 2)
+        self.assertEqual(ronda1.cantidad_puntos_objetivo, 2)
+        self.assertEqual(ronda1.fecha_hora_inicio, ronda1.iniciada_en_dispositivo)
+        self.assertEqual(ronda1.fecha_hora_termino, ronda1.finalizada_en_dispositivo)
+        self.assertTrue(ronda1.tiene_novedad)
+
+        nov1 = NovedadRonda.objects.por_empresa(self.empresa_a).get(uuid_cliente=uuid_nov_1)
+        self.assertEqual(nov1.ejecucion_ronda_id, ronda1.id)
+
+        # Reenvío tardío con estado EN_CURSO no debe degradar la ronda FINALIZADA
+        lote_tardio = {
+            "dispositivo_id": "pwa-consecutiva-01",
+            "enviado_en_dispositivo": ahora.isoformat(),
+            "rondas": [
+                {
+                    "uuid_cliente": uuid_ronda_1,
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "turno_id": str(self.turno_a.id),
+                    "estado": "EN_CURSO",
+                    "iniciada_en_dispositivo": inicio_r1.isoformat(),
+                    "finalizada_en_dispositivo": None,
+                }
+            ],
+            "marcajes": [],
+            "novedades": [],
+        }
+        resp_tardio = self.cliente.post(reverse("rondas:movil_sincronizar"), lote_tardio, format="json")
+        self.assertEqual(resp_tardio.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_tardio.data["rondas"][0]["estado"], "DUPLICADO_IDEMPOTENTE")
+        ronda1.refresh_from_db()
+        self.assertEqual(ronda1.estado, EjecucionRonda.Estado.FINALIZADA)
+        self.assertIsNotNone(ronda1.finalizada_en_dispositivo)
+        self.assertEqual(ronda1.duracion_segundos, 300)
+
+        # Ronda 2 consecutiva el mismo día en la misma instalación por el mismo guardia (sin novedad)
+        uuid_ronda_2 = str(uuid.uuid4())
+        uuid_m3 = str(uuid.uuid4())
+        inicio_r2 = ahora - timedelta(minutes=5)
+        fin_r2 = ahora - timedelta(minutes=2)
+        lote_r2 = {
+            "dispositivo_id": "pwa-consecutiva-01",
+            "enviado_en_dispositivo": ahora.isoformat(),
+            "rondas": [
+                {
+                    "uuid_cliente": uuid_ronda_2,
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "turno_id": str(self.turno_a.id),
+                    "estado": "INCOMPLETA",
+                    "iniciada_en_dispositivo": inicio_r2.isoformat(),
+                    "finalizada_en_dispositivo": fin_r2.isoformat(),
+                    "puntos_esperados": 2,
+                }
+            ],
+            "marcajes": [
+                {
+                    "uuid_cliente": uuid_m3,
+                    "ejecucion_ronda_uuid_cliente": uuid_ronda_2,
+                    "turno_id": str(self.turno_a.id),
+                    "instalacion_id": str(self.instalacion_a.id),
+                    "punto_control_id": str(punto_a2.id),
+                    "qr_escaneado": punto_a2.codigo_qr_firmado,
+                    "registrado_en_dispositivo": (inicio_r2 + timedelta(minutes=1)).isoformat(),
+                }
+            ],
+            "novedades": [],
+        }
+        resp2 = self.cliente.post(reverse("rondas:movil_sincronizar"), lote_r2, format="json")
+        self.assertEqual(resp2.status_code, status.HTTP_200_OK)
+        self.assertEqual(EjecucionRonda.objects.por_empresa(self.empresa_a).count(), 2)
+        ronda2 = EjecucionRonda.objects.por_empresa(self.empresa_a).get(uuid_cliente=uuid_ronda_2)
+        self.assertFalse(ronda2.tiene_novedad)
+        self.assertEqual(ronda2.puntos_marcados, 1)
+        self.assertEqual(ronda2.duracion_segundos, 180)
+
+    def test_panel_filtros_novedad_superadmin_y_detalle_ronda_anti_idor(self) -> None:
+        ahora = timezone.now()
+        supervisor_a = Usuario.objects.create_user(
+            username="sup_detalle_a",
+            password="PasswordSegura123!",
+            empresa=self.empresa_a,
+            rol=Usuario.Rol.SUPERVISOR,
+        )
+        superadmin = Usuario.objects.create_user(
+            username="superadmin_panel",
+            password="PasswordSegura123!",
+            empresa=None,
+            rol=Usuario.Rol.SUPER_ADMINISTRADOR,
+            is_superuser=True,
+            is_staff=True,
+        )
+        guardia_b = Usuario.objects.create_user(
+            username="guardia_b_panel",
+            password="PasswordSegura123!",
+            empresa=self.empresa_b,
+            rol=Usuario.Rol.GUARDIA,
+        )
+        punto_a2 = PuntoControl.objects.create(
+            empresa=self.empresa_a,
+            instalacion=self.instalacion_a,
+            codigo_interno="PTO-02",
+            nombre="Sector Carga",
+            orden_secuencial=2,
+        )
+
+        ronda_a_con_nov = EjecucionRonda.objects.create(
+            empresa=self.empresa_a,
+            uuid_cliente=uuid.uuid4(),
+            instalacion=self.instalacion_a,
+            guardia=self.guardia_a,
+            estado=EjecucionRonda.Estado.FINALIZADA,
+            iniciada_en_dispositivo=ahora - timedelta(minutes=20),
+            finalizada_en_dispositivo=ahora - timedelta(minutes=10),
+            duracion_segundos=600,
+            puntos_esperados=2,
+            puntos_marcados=1,
+            tiene_novedad=True,
+        )
+        marcaje_a = RegistroRonda.objects.create(
+            empresa=self.empresa_a,
+            uuid_cliente=uuid.uuid4(),
+            ejecucion_ronda=ronda_a_con_nov,
+            instalacion=self.instalacion_a,
+            punto_control=self.punto_a,
+            guardia=self.guardia_a,
+            qr_escaneado=self.punto_a.codigo_qr_firmado,
+            latitud=Decimal("-33.366510"),
+            longitud=Decimal("-70.728910"),
+            precision_gps_metros=10.5,
+            registrado_en_dispositivo=ahora - timedelta(minutes=18),
+        )
+        NovedadRonda.objects.create(
+            empresa=self.empresa_a,
+            uuid_cliente=uuid.uuid4(),
+            ejecucion_ronda=ronda_a_con_nov,
+            registro_ronda=marcaje_a,
+            instalacion=self.instalacion_a,
+            guardia=self.guardia_a,
+            titulo="Luz apagada",
+            descripcion="Foco exterior sin energía.",
+            severidad=NovedadRonda.Severidad.MEDIA,
+            registrado_en_dispositivo=ahora - timedelta(minutes=17),
+        )
+
+        ronda_a_sin_nov = EjecucionRonda.objects.create(
+            empresa=self.empresa_a,
+            uuid_cliente=uuid.uuid4(),
+            instalacion=self.instalacion_a,
+            guardia=self.guardia_a,
+            estado=EjecucionRonda.Estado.FINALIZADA,
+            iniciada_en_dispositivo=ahora - timedelta(minutes=5),
+            finalizada_en_dispositivo=ahora - timedelta(minutes=1),
+            duracion_segundos=240,
+            puntos_esperados=2,
+            puntos_marcados=2,
+            tiene_novedad=False,
+        )
+        ronda_b = EjecucionRonda.objects.create(
+            empresa=self.empresa_b,
+            uuid_cliente=uuid.uuid4(),
+            instalacion=self.instalacion_b,
+            guardia=guardia_b,
+            estado=EjecucionRonda.Estado.FINALIZADA,
+            iniciada_en_dispositivo=ahora - timedelta(minutes=15),
+            finalizada_en_dispositivo=ahora - timedelta(minutes=8),
+            duracion_segundos=420,
+            puntos_esperados=1,
+            puntos_marcados=1,
+            tiene_novedad=False,
+        )
+
+        # Supervisor A: filtros novedad=con / novedad=sin y bloqueo anti-IDOR de ?empresa=B
+        self.client.force_login(supervisor_a)
+        resp_con = self.client.get(
+            reverse("panel:rondas_vivo"),
+            {"novedad": "con", "empresa": str(self.empresa_b.id)},
+        )
+        self.assertEqual(resp_con.status_code, 200)
+        ids_con = [r.id for r in resp_con.context["ejecuciones_ronda"]]
+        self.assertEqual(ids_con, [ronda_a_con_nov.id])
+        self.assertFalse(resp_con.context["es_superadmin"])
+        self.assertEqual(resp_con.context["resumen"]["rondas_con_novedad"], 1)
+
+        resp_sin = self.client.get(reverse("panel:rondas_vivo"), {"novedad": "sin"})
+        self.assertEqual(resp_sin.status_code, 200)
+        ids_sin = [r.id for r in resp_sin.context["ejecuciones_ronda"]]
+        self.assertEqual(ids_sin, [ronda_a_sin_nov.id])
+
+        # Detalle de ronda propia -> 200 con datos_mapa completos y puntos_faltantes
+        resp_det_a = self.client.get(reverse("panel:detalle_ronda", args=[ronda_a_con_nov.id]))
+        self.assertEqual(resp_det_a.status_code, 200)
+        self.assertEqual(resp_det_a.context["ronda"].id, ronda_a_con_nov.id)
+        self.assertTrue(resp_det_a.context["tiene_coordenadas_mapa"])
+        self.assertEqual([p.id for p in resp_det_a.context["puntos_faltantes"]], [punto_a2.id])
+        datos_mapa = resp_det_a.context["datos_mapa"]
+        self.assertEqual(datos_mapa["ronda_id"], str(ronda_a_con_nov.id))
+        self.assertEqual(len(datos_mapa["marcajes"]), 1)
+        self.assertEqual(datos_mapa["marcajes"][0]["orden"], 1)
+        self.assertTrue(datos_mapa["marcajes"][0]["tiene_gps"])
+        self.assertTrue(datos_mapa["marcajes"][0]["tiene_novedad"])
+        self.assertEqual(len(datos_mapa["marcajes"][0]["novedades"]), 1)
+
+        # Anti-IDOR: Supervisor A intentando ver ronda de Empresa B -> 404
+        resp_det_b_idor = self.client.get(reverse("panel:detalle_ronda", args=[ronda_b.id]))
+        self.assertEqual(resp_det_b_idor.status_code, 404)
+
+        # Guardia intentando ver detalle -> 403
+        self.client.force_login(self.guardia_a)
+        resp_det_guardia = self.client.get(reverse("panel:detalle_ronda", args=[ronda_a_con_nov.id]))
+        self.assertEqual(resp_det_guardia.status_code, 403)
+
+        # SuperAdmin: puede filtrar por empresa B y abrir detalle de ronda B
+        self.client.force_login(superadmin)
+        resp_sa_list = self.client.get(
+            reverse("panel:supervision"), {"empresa": str(self.empresa_b.id)}
+        )
+        self.assertEqual(resp_sa_list.status_code, 200)
+        self.assertTrue(resp_sa_list.context["es_superadmin"])
+        self.assertEqual(
+            [r.id for r in resp_sa_list.context["ejecuciones_ronda"]],
+            [ronda_b.id],
+        )
+
+        resp_sa_det_b = self.client.get(reverse("panel:detalle_ronda", args=[ronda_b.id]))
+        self.assertEqual(resp_sa_det_b.status_code, 200)
+        self.assertFalse(resp_sa_det_b.context["tiene_coordenadas_mapa"])

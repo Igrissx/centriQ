@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="{% static 'CentriQ-Brand-Kit/02-web/favicon-16x16.png' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'CentriQ-Brand-Kit/02-web/apple-touch-icon.png' %}">
   <link rel="stylesheet" href="{% static 'CentriQ-Brand-Kit/04-tokens/centriq-tokens.css' %}">
-  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=8">
+  <link rel="stylesheet" href="{% static 'css/pwa_guardia.css' %}?v=9">
 </head>
 <body
   data-empresa-id="{{ request.user.empresa_id|default:'' }}"
@@ -173,85 +173,146 @@
       </div>
     </section>
 
-    <!-- VISTA 2: ESCÁNER QR Y CONFIRMACIÓN DE MARCAJE OFFLINE -->
+    <!-- VISTA 2: ESCÁNER QR Y FLUJO PASO A PASO DE MARCAJE OFFLINE -->
     <section data-panel="escanear" aria-label="Escáner QR de puntos de control" hidden>
       <div class="tarjeta">
-        <h2 class="tarjeta__titulo">Escáner QR Offline</h2>
-        <p class="texto-secundario" style="margin-bottom: 12px;">
-          Apunta la cámara trasera al código QR firmado del punto de control. La validación SHA-256 funciona sin internet.
-        </p>
+        <div class="fila-espaciada" style="margin-bottom: 10px;">
+          <div>
+            <span id="subtitulo-escaner-ronda" class="texto-micro">Escáner paso a paso</span>
+            <h2 id="titulo-escaner-ronda" class="tarjeta__titulo" style="margin-bottom: 0;">Escáner QR Offline</h2>
+          </div>
+          <span id="badge-progreso-escaner" class="etiqueta etiqueta--neutro" hidden>0 / 0 pts</span>
+        </div>
 
-        <div id="visor-lector-qr" class="visor-qr" aria-label="Visor de cámara QR"></div>
-
-        <button
-          type="button"
-          id="btn-toggle-camara"
-          class="btn btn--primario btn--ancho"
-        >
-          Iniciar cámara QR
-        </button>
-
-        <div id="resultado-validacion-qr" class="caja-validacion" hidden></div>
-
-        <!-- Formulario de confirmación tras validar el QR -->
-        <form id="form-confirmar-marcaje" hidden>
-          <p id="estado-gps-marcaje" class="texto-micro" style="margin-bottom: 10px;"></p>
-
-          <p id="aviso-foto-requerida" class="etiqueta etiqueta--ambar" style="margin-bottom: 10px;" hidden>
-            Este punto requiere fotografía obligatoria
+        <!-- Bloque de cámara: visible al iniciar ronda y al pulsar "Siguiente punto"; oculto tras escanear -->
+        <div id="bloque-camara-qr">
+          <p class="texto-secundario" style="margin-bottom: 12px;">
+            Apunta la cámara trasera al código QR firmado del punto de control. La validación SHA-256 funciona sin internet.
           </p>
 
-          <div class="campo">
-            <label for="input-foto-marcaje" class="campo__etiqueta">
-              Fotografía de evidencia (se comprime automáticamente)
-            </label>
-            <input
-              type="file"
-              id="input-foto-marcaje"
-              class="campo__archivo"
-              accept="image/*"
-              capture="environment"
-            >
-            <p id="meta-foto-marcaje" class="texto-micro"></p>
-            <img id="preview-foto-marcaje" class="preview-foto" alt="Vista previa de evidencia" hidden>
-          </div>
+          <div id="visor-lector-qr" class="visor-qr" aria-label="Visor de cámara QR"></div>
 
-          <div class="campo">
-            <label for="input-observacion-marcaje" class="campo__etiqueta">
-              Observación del punto (opcional)
-            </label>
-            <textarea
-              id="input-observacion-marcaje"
-              class="campo__textarea"
-              placeholder="Ej. Puerta cerrada con candado, iluminación normal."
-              maxlength="300"
-            ></textarea>
-          </div>
-
-          <button type="submit" class="btn btn--primario btn--ancho">
-            Guardar Marcaje
+          <button
+            type="button"
+            id="btn-toggle-camara"
+            class="btn btn--secundario btn--ancho"
+          >
+            Iniciar cámara QR
           </button>
-        </form>
 
-        <!-- Contingencia en caso de cámara no disponible -->
-        <details class="detalles-contingencia">
-          <summary>Ingreso de contingencia (si la cámara falla)</summary>
-          <form id="form-qr-manual">
+          <div id="error-validacion-qr" class="caja-validacion caja-validacion--error" role="alert" hidden></div>
+
+          <!-- Contingencia en caso de cámara no disponible -->
+          <details class="detalles-contingencia">
+            <summary>Ingreso de contingencia (si la cámara falla)</summary>
+            <form id="form-qr-manual">
+              <div class="campo">
+                <label for="input-qr-manual" class="campo__etiqueta">Token QR firmado</label>
+                <input
+                  type="text"
+                  id="input-qr-manual"
+                  class="campo__entrada"
+                  placeholder="empresa|instalacion|punto|firma"
+                  autocomplete="off"
+                >
+              </div>
+              <button type="submit" class="btn btn--secundario btn--ancho">
+                Validar código manualmente
+              </button>
+            </form>
+          </details>
+        </div>
+
+        <!-- Bloque post-escaneo: confirmación del punto + novedad/foto + Siguiente punto / Terminar ronda -->
+        <div id="bloque-post-escaneo" hidden>
+          <div id="resultado-validacion-qr" class="caja-validacion caja-validacion--exito" role="status"></div>
+
+          <p id="estado-gps-marcaje" class="texto-micro" style="margin-bottom: 12px;"></p>
+
+          <div id="aviso-ronda-completa" class="caja-validacion caja-validacion--exito" hidden>
+            <strong>¡Ronda completa!</strong> Escaneaste todos los puntos establecidos. Agrega novedad o fotografía de este último punto si corresponde y presiona <strong>Terminar ronda</strong>.
+          </div>
+
+          <form id="form-confirmar-marcaje">
+            <p id="aviso-foto-requerida" class="etiqueta etiqueta--ambar" style="margin-bottom: 10px;" hidden>
+              Este punto requiere fotografía obligatoria
+            </p>
+
             <div class="campo">
-              <label for="input-qr-manual" class="campo__etiqueta">Token QR firmado</label>
-              <input
-                type="text"
-                id="input-qr-manual"
-                class="campo__entrada"
-                placeholder="empresa|instalacion|punto|firma"
-                autocomplete="off"
-              >
+              <label for="input-observacion-marcaje" class="campo__etiqueta">
+                Novedad u observación del punto (opcional)
+              </label>
+              <textarea
+                id="input-observacion-marcaje"
+                class="campo__textarea"
+                placeholder="Ej. Puerta sin seguro, luminaria apagada o sin novedades."
+                maxlength="300"
+              ></textarea>
             </div>
-            <button type="submit" class="btn btn--secundario btn--ancho">
-              Validar código manualmente
-            </button>
+
+            <div class="campo">
+              <label for="input-foto-marcaje" class="campo__etiqueta">
+                Fotografía del punto (compresión automática máx. 800px)
+              </label>
+              <input
+                type="file"
+                id="input-foto-marcaje"
+                class="campo__archivo"
+                accept="image/*"
+                capture="environment"
+              >
+              <p id="meta-foto-marcaje" class="texto-micro"></p>
+              <img id="preview-foto-marcaje" class="preview-foto" alt="Vista previa de evidencia" hidden>
+            </div>
+
+            <div class="bloque-novedad-punto">
+              <label class="check-tactil" for="check-es-novedad-punto">
+                <input type="checkbox" id="check-es-novedad-punto">
+                <span>Registrar también como novedad de ronda</span>
+              </label>
+
+              <div id="campos-extra-novedad-punto" class="campos-extra-novedad" hidden>
+                <div class="campo" style="margin-bottom: 10px;">
+                  <label for="select-categoria-punto" class="campo__etiqueta">Categoría</label>
+                  <select id="select-categoria-punto" class="campo__select">
+                    <option value="INCIDENCIA_OPERATIVA">Incidencia operativa</option>
+                    <option value="ACCESO_NO_AUTORIZADO">Acceso no autorizado</option>
+                    <option value="DANO_INFRAESTRUCTURA">Daño a infraestructura</option>
+                    <option value="FALLA_ILUMINACION">Falla de iluminación / cierre</option>
+                    <option value="EMERGENCIA_SEGURIDAD">Emergencia de seguridad</option>
+                  </select>
+                </div>
+                <div class="campo" style="margin-bottom: 0;">
+                  <label for="select-severidad-punto" class="campo__etiqueta">Severidad</label>
+                  <select id="select-severidad-punto" class="campo__select">
+                    <option value="BAJA">Baja</option>
+                    <option value="MEDIA" selected>Media</option>
+                    <option value="ALTA">Alta (alerta prioritaria)</option>
+                    <option value="CRITICA">Crítica (alerta inmediata)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="acciones-ronda-principal" style="margin-top: 14px;">
+              <button
+                type="submit"
+                id="btn-siguiente-punto"
+                class="btn btn--primario btn--ancho"
+              >
+                Siguiente punto →
+              </button>
+              <button
+                type="button"
+                id="btn-terminar-ronda-paso"
+                class="btn btn--exito btn--ancho"
+                hidden
+              >
+                ✓ Terminar ronda
+              </button>
+            </div>
           </form>
-        </details>
+        </div>
       </div>
     </section>
 
@@ -398,6 +459,6 @@
   <!-- Librería ligera html5-qrcode (cacheada por sw.js tras primera carga) -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <!-- Orquestador ES6 modular Offline-First -->
-  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=8"></script>
+  <script type="module" src="{% static 'js/pwa/aplicacion.js' %}?v=9"></script>
 </body>
 </html>

@@ -28,7 +28,7 @@ class EjecucionRonda(ModeloBaseEmpresa):
 
     class Estado(models.TextChoices):
         EN_CURSO = "EN_CURSO", "En curso"
-        FINALIZADA = "FINALIZADA", "Finalizada"
+        FINALIZADA = "FINALIZADA", "Completada"
         INCOMPLETA = "INCOMPLETA", "Incompleta"
 
     uuid_cliente = models.UUIDField(
@@ -83,6 +83,11 @@ class EjecucionRonda(ModeloBaseEmpresa):
         default=0,
         verbose_name="Puntos marcados en esta ronda",
     )
+    tiene_novedad = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="Tiene novedad",
+    )
     observacion_cierre = models.CharField(
         max_length=300,
         blank=True,
@@ -114,6 +119,14 @@ class EjecucionRonda(ModeloBaseEmpresa):
                 fields=["empresa", "instalacion", "estado"],
                 name="idx_ejr_emp_inst_est",
             ),
+            models.Index(
+                fields=["empresa", "tiene_novedad", "-iniciada_en_dispositivo"],
+                name="idx_ejr_emp_nov_ini",
+            ),
+            models.Index(
+                fields=["empresa", "guardia", "-iniciada_en_dispositivo"],
+                name="idx_ejr_emp_grd_ini",
+            ),
         ]
 
     def clean(self) -> None:
@@ -131,6 +144,26 @@ class EjecucionRonda(ModeloBaseEmpresa):
             raise ValidationError(
                 {"turno": "El turno debe corresponder a la misma instalación de la ronda."}
             )
+
+    @property
+    def fecha_hora_inicio(self):
+        """Alias de dominio para ``iniciada_en_dispositivo``."""
+        return self.iniciada_en_dispositivo
+
+    @property
+    def fecha_hora_termino(self):
+        """Alias de dominio para ``finalizada_en_dispositivo``."""
+        return self.finalizada_en_dispositivo
+
+    @property
+    def cantidad_puntos_escaneados(self) -> int:
+        """Alias de dominio para ``puntos_marcados``."""
+        return self.puntos_marcados
+
+    @property
+    def cantidad_puntos_objetivo(self) -> int:
+        """Alias de dominio para ``puntos_esperados``."""
+        return self.puntos_esperados
 
     @property
     def duracion_legible(self) -> str:
@@ -469,6 +502,10 @@ class NovedadRonda(ModeloBaseEmpresa):
                 fields=["empresa", "-sincronizado_en_servidor"],
                 name="idx_nov_emp_sinc",
             ),
+            models.Index(
+                fields=["empresa", "ejecucion_ronda"],
+                name="idx_nov_emp_ejr",
+            ),
         ]
 
     def clean(self) -> None:
@@ -501,3 +538,8 @@ class NovedadRonda(ModeloBaseEmpresa):
 
     def __str__(self) -> str:
         return f"[{self.get_severidad_display()}] {self.titulo}"
+
+
+# Alias de dominio (compatibilidad con contrato de arquitectura sin duplicar tablas)
+RondaEjecutada = EjecucionRonda
+MarcajeRonda = RegistroRonda

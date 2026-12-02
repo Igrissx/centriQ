@@ -380,14 +380,17 @@ export async function encolarEjecucionRonda(empresaId, entradaRonda, metadatosUi
 
 /**
  * Encola un marcaje de ronda en `cola_pendientes` y lo registra en el historial local.
+ * Permite guardarlo inicialmente en estado `BORRADOR` (mientras el guardia agrega novedad/foto)
+ * o directamente en `PENDIENTE` listo para sincronizar.
  * @param {string} empresaId
  * @param {object} entradaMarcaje - Campos de EntradaMarcajeRonda
- * @param {object} [metadatosUi] - Datos legibles para la interfaz (nombre punto, etc.)
+ * @param {object} [metadatosUi] - Datos legibles para la interfaz (nombre punto, estadoEnvio, etc.)
  * @returns {Promise<object>}
  */
 export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}) {
   const uuidCliente = entradaMarcaje.uuid_cliente || generarUuidV4();
   const registradoEn = entradaMarcaje.registrado_en_dispositivo || new Date().toISOString();
+  const estadoEnvio = metadatosUi.estado_envio === "BORRADOR" ? "BORRADOR" : "PENDIENTE";
   const turnoIdNormalizado =
     entradaMarcaje.turno_id !== null &&
     entradaMarcaje.turno_id !== undefined &&
@@ -422,7 +425,7 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
   const itemCola = {
     uuid_cliente: uuidCliente,
     tipo: "MARCAJE",
-    estado_envio: "PENDIENTE",
+    estado_envio: estadoEnvio,
     motivo_rechazo: null,
     intentos: 0,
     registrado_en_dispositivo: registradoEn,
@@ -440,7 +443,7 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
     observacion: payload.observacion,
     tiene_foto: Boolean(payload.evidencia_base64),
     capturado_sin_conexion: payload.capturado_sin_conexion,
-    estado_sincronizacion: "PENDIENTE",
+    estado_sincronizacion: estadoEnvio === "BORRADOR" ? "EN_EDICION" : "PENDIENTE",
     motivo_rechazo: null,
     registrado_en_dispositivo: registradoEn,
   };
@@ -456,6 +459,89 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
   );
 
   return itemCola;
+}
+
+/**
+ * Actualiza un marcaje ya persistido en IndexedDB (GPS diferido, observación, fotografía
+ * y opcionalmente promueve su estado de `BORRADOR` a `PENDIENTE` para sincronizar).
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ * @param {object} cambios
+ * @param {{confirmarParaEnvio?: boolean}} [opciones]
+ * @returns {Promise<object | null>}
+ */
+export async function actualizarMarcajeLocal(
+  empresaId,
+  uuidCliente,
+  cambios = {},
+  opciones = {}
+) {
+  if (!uuidCliente) {
+    return null;
+  }
+  const { confirmarParaEnvio = false } = opciones;
+  let itemActualizado = null;
+
+  await ejecutarTransaccion(
+    empresaId,
+    [ALMACEN_COLA, ALMACEN_HISTORIAL],
+    "readwrite",
+    (tx) => {
+      const almacenCola = tx.objectStore(ALMACEN_COLA);
+      const almacenHistorial = tx.objectStore(ALMACEN_HISTORIAL);
+
+      const reqCola = almacenCola.get(uuidCliente);
+      reqCola.onsuccess = () => {
+        const item = reqCola.result;
+        if (!item || !item.payload) {
+          return;
+        }
+        if (cambios.latitud !== undefined) {
+          item.payload.latitud = cambios.latitud;
+        }
+        if (cambios.longitud !== undefined) {
+          item.payload.longitud = cambios.longitud;
+        }
+        if (cambios.precision_gps_metros !== undefined) {
+          item.payload.precision_gps_metros = cambios.precision_gps_metros;
+        }
+        if (cambios.observacion !== undefined) {
+          item.payload.observacion = String(cambios.observacion || "").slice(0, 300);
+        }
+        if (cambios.evidencia_base64 !== undefined) {
+          item.payload.evidencia_base64 = cambios.evidencia_base64 || null;
+          item.payload.evidencia_mime = cambios.evidencia_base64
+            ? cambios.evidencia_mime || "image/jpeg"
+            : null;
+        }
+        if (confirmarParaEnvio && item.estado_envio === "BORRADOR") {
+          item.estado_envio = "PENDIENTE";
+        }
+        itemActualizado = item;
+        almacenCola.put(item);
+      };
+
+      const reqHist = almacenHistorial.get(uuidCliente);
+      reqHist.onsuccess = () => {
+        const hist = reqHist.result;
+        if (!hist) {
+          return;
+        }
+        if (cambios.observacion !== undefined) {
+          hist.observacion = String(cambios.observacion || "").slice(0, 300);
+        }
+        if (cambios.evidencia_base64 !== undefined) {
+          hist.tiene_foto = Boolean(cambios.evidencia_base64);
+        }
+        if (confirmarParaEnvio && hist.estado_sincronizacion === "EN_EDICION") {
+          hist.estado_sincronizacion = "PENDIENTE";
+        }
+        almacenHistorial.put(hist);
+      };
+    }
+  );
+
+  return itemActualizado;
 }
 
 /**
@@ -535,10 +621,28 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
 }
 
 /**
+ * Obtiene un ítem específico de `cola_pendientes` por su `uuid_cliente`.
+ * @param {string} empresaId
+ * @param {string} uuidCliente
+ * @returns {Promise<object | null>}
+ */
+export async function obtenerItemCola(empresaId, uuidCliente) {
+  if (!uuidCliente) {
+    return null;
+  }
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_COLA, "readonly");
+  const item = await aPromesa(tx.objectStore(ALMACEN_COLA).get(uuidCliente));
+  return item || null;
+}
+
+/**
  * Obtiene todos los elementos en `cola_pendientes` (filtrables por estado).
+ * Los registros en estado `BORRADOR` (punto recién escaneado mientras el guardia agrega novedad/foto)
+ * se excluyen cuando `soloPendientes` es `true` para evitar envío prematuro.
  * @param {string} empresaId
  * @param {{soloPendientes?: boolean}} [opciones]
- * @returns {Promise<{marcajes: object[], novedades: object[], rechazados: object[], totalPendientes: number}>}
+ * @returns {Promise<{rondas: object[], marcajes: object[], novedades: object[], rechazados: object[], borradores: object[], totalPendientes: number}>}
  */
 export async function listarPendientes(empresaId, opciones = {}) {
   const { soloPendientes = false } = opciones;
@@ -554,8 +658,13 @@ export async function listarPendientes(empresaId, opciones = {}) {
   const marcajes = [];
   const novedades = [];
   const rechazados = [];
+  const borradores = [];
 
   for (const item of todos) {
+    if (item.estado_envio === "BORRADOR") {
+      borradores.push(item);
+      continue;
+    }
     if (item.estado_envio === "RECHAZADO") {
       rechazados.push(item);
       if (soloPendientes) {
@@ -575,6 +684,7 @@ export async function listarPendientes(empresaId, opciones = {}) {
     marcajes,
     novedades,
     rechazados,
+    borradores,
     totalPendientes: rondas.length + marcajes.length + novedades.length,
   };
 }

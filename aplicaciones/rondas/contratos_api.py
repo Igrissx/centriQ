@@ -48,6 +48,9 @@ class ContratoInstalacionPrecarga(TypedDict):
     longitud_referencia: float | None
     radio_geocerca_metros: int
     tolerancia_atraso_minutos: int
+    frecuencia_ronda_minutos: int
+    sin_rondas_desde: str | None
+    sin_rondas_hasta: str | None
     puntos_control: list[ContratoPuntoControlPrecarga]
 
 
@@ -77,7 +80,7 @@ class EntradaEjecucionRonda(TypedDict):
     uuid_cliente: str
     instalacion_id: str
     turno_id: NotRequired[str | None]
-    estado: NotRequired[Literal["EN_CURSO", "FINALIZADA", "INCOMPLETA"]]
+    estado: NotRequired[Literal["EN_CURSO", "FINALIZADA", "COMPLETADA", "INCOMPLETA"]]
     iniciada_en_dispositivo: str
     finalizada_en_dispositivo: NotRequired[str | None]
     duracion_segundos: NotRequired[int | None]

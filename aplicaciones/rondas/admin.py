@@ -15,11 +15,12 @@ class EjecucionRondaAdmin(admin.ModelAdmin):
         "estado",
         "puntos_marcados",
         "puntos_esperados",
+        "tiene_novedad",
         "duracion_segundos",
         "iniciada_en_dispositivo",
         "finalizada_en_dispositivo",
     )
-    list_filter = ("estado", "empresa", "instalacion")
+    list_filter = ("estado", "tiene_novedad", "empresa", "instalacion")
     search_fields = ("uuid_cliente", "guardia__username", "instalacion__nombre")
     readonly_fields = ("sincronizado_en_servidor",)
 

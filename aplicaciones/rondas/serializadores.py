@@ -32,13 +32,22 @@ class _MezclaEvidenciaValidacion:
         return attrs
 
 
+class CampoEstadoRonda(serializers.ChoiceField):
+    """Normaliza el alias ``COMPLETADA`` al valor canónico ``FINALIZADA``."""
+
+    def to_internal_value(self, data: Any) -> Any:
+        if isinstance(data, str) and data.strip().upper() == "COMPLETADA":
+            data = EjecucionRonda.Estado.FINALIZADA
+        return super().to_internal_value(data)
+
+
 class EntradaEjecucionRondaSerializador(serializers.Serializer):
     """Valida una ejecución de ronda (inicio, duración, estado y cierre) desde la PWA."""
 
     uuid_cliente = serializers.UUIDField()
     instalacion_id = serializers.UUIDField()
     turno_id = serializers.UUIDField(required=False, allow_null=True)
-    estado = serializers.ChoiceField(
+    estado = CampoEstadoRonda(
         choices=EjecucionRonda.Estado.choices,
         default=EjecucionRonda.Estado.EN_CURSO,
     )

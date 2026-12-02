@@ -9,6 +9,7 @@
  */
 
 import {
+  actualizarMarcajeLocal,
   contarPendientes,
   descartarRechazado,
   encolarEjecucionRonda,
@@ -20,20 +21,21 @@ import {
   limpiarRondaActiva,
   listarHistorialLocal,
   listarPendientes,
+  obtenerItemCola,
   obtenerRondaActiva,
   obtenerUltimaEmpresaActiva,
-} from "./base_datos_local.js?v=8";
-import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=8";
+} from "./base_datos_local.js?v=9";
+import { comprimirFotoEvidencia } from "./camara_evidencia.js?v=9";
 import {
   ControladorLectorQr,
   obtenerPosicionGps,
   validarQrOffline,
-} from "./lector_qr.js?v=8";
+} from "./lector_qr.js?v=9";
 import {
   iniciarObservadorRed,
   precargarDatosMovil,
   sincronizarPendientes,
-} from "./sincronizador.js?v=8";
+} from "./sincronizador.js?v=9";
 
 /** Estado central de la pantalla del guardia */
 const estadoApp = {
@@ -43,7 +45,7 @@ const estadoApp = {
   turnoSeleccionadoId: null,
   instalacionSeleccionadaId: null,
   vistaActiva: "ronda",
-  qrValidado: null,
+  marcajeEnEdicion: null,
   gpsActual: null,
   fotoMarcaje: null,
   fotoNovedad: null,
@@ -52,6 +54,7 @@ const estadoApp = {
   ultimoMarcajeTurnoId: null,
   rondaActiva: null,
   sincronizando: false,
+  usuarioDesmarcoNovedadPunto: false,
 };
 
 let lectorQr = null;
@@ -76,6 +79,48 @@ function formatearTramoCorto(totalSegundos) {
   return `+${String(minutos).padStart(2, "0")}m ${String(segundos).padStart(2, "0")}s`;
 }
 
+function contarPuntosDistintosRonda(ronda) {
+  if (!ronda || !Array.isArray(ronda.marcajes_ronda)) {
+    return 0;
+  }
+  return new Set(ronda.marcajes_ronda.map((m) => String(m.punto_control_id))).size;
+}
+
+function rondaEstaCompleta(ronda) {
+  if (!ronda) {
+    return false;
+  }
+  const esperados = Number(ronda.puntos_esperados || 0);
+  return esperados > 0 && contarPuntosDistintosRonda(ronda) >= esperados;
+}
+
+function actualizarCabeceraEscaner() {
+  const subtitulo = el("subtitulo-escaner-ronda");
+  const titulo = el("titulo-escaner-ronda");
+  const badge = el("badge-progreso-escaner");
+  const ronda = estadoApp.rondaActiva;
+
+  if (!ronda) {
+    if (subtitulo) subtitulo.textContent = "Escáner paso a paso";
+    if (titulo) titulo.textContent = "Escáner QR Offline";
+    if (badge) badge.hidden = true;
+    return;
+  }
+
+  const marcados = contarPuntosDistintosRonda(ronda);
+  const esperados = Number(ronda.puntos_esperados || 0);
+  if (subtitulo) subtitulo.textContent = "Ronda en curso";
+  if (titulo) titulo.textContent = ronda.instalacion_nombre || "Escáner QR Offline";
+  if (badge) {
+    badge.hidden = false;
+    badge.textContent = `${marcados} / ${esperados} pts`;
+    badge.className =
+      esperados > 0 && marcados >= esperados
+        ? "etiqueta etiqueta--exito"
+        : "etiqueta etiqueta--ambar";
+  }
+}
+
 function actualizarCronometroUi() {
   const banner = el("banner-ronda-activa");
   const relojTotal = el("cronometro-total");
@@ -86,6 +131,7 @@ function actualizarCronometroUi() {
   const tituloInstActiva = el("titulo-instalacion-ronda-activa");
   const textoProgreso = el("texto-progreso-ronda");
   const barraRelleno = el("barra-progreso-ronda-relleno");
+  const btnIrEscanear = el("btn-ir-escanear");
 
   const ronda = estadoApp.rondaActiva;
   if (!ronda) {
@@ -96,6 +142,7 @@ function actualizarCronometroUi() {
       clearInterval(intervaloCronometro);
       intervaloCronometro = null;
     }
+    actualizarCabeceraEscaner();
     return;
   }
 
@@ -105,8 +152,7 @@ function actualizarCronometroUi() {
   const segTotal = Math.max(0, Math.floor((ahoraMs - inicioMs) / 1000));
   const segTramo = Math.max(0, Math.floor((ahoraMs - ultimoMs) / 1000));
 
-  const marcadosSet = new Set((ronda.marcajes_ronda || []).map((m) => String(m.punto_control_id)));
-  const marcados = marcadosSet.size;
+  const marcados = contarPuntosDistintosRonda(ronda);
   const esperados = Number(ronda.puntos_esperados || 0);
   const porcentaje = esperados > 0 ? Math.min(100, Math.round((marcados / esperados) * 100)) : 0;
 
@@ -119,13 +165,24 @@ function actualizarCronometroUi() {
   if (badgeProgreso) badgeProgreso.textContent = `${marcados} / ${esperados} pts`;
   if (textoProgreso) textoProgreso.textContent = `${marcados} / ${esperados} puntos (${porcentaje}%)`;
   if (barraRelleno) barraRelleno.style.width = `${porcentaje}%`;
+  if (btnIrEscanear) {
+    if (estadoApp.marcajeEnEdicion) {
+      btnIrEscanear.textContent = "Continuar punto escaneado";
+    } else if (rondaEstaCompleta(ronda)) {
+      btnIrEscanear.textContent = "Ronda completa — Ir a terminar";
+    } else {
+      btnIrEscanear.textContent = "Escanear siguiente Punto QR";
+    }
+  }
+  actualizarCabeceraEscaner();
 
   if (!intervaloCronometro) {
     intervaloCronometro = setInterval(actualizarCronometroUi, 1000);
   }
 }
 
-async function manejarIniciarRonda(instalacionForzada = null) {
+async function manejarIniciarRonda(instalacionForzada = null, opciones = {}) {
+  const { abrirCamara = true } = opciones;
   try {
     if (!estadoApp.empresaId) {
       mostrarNotificacion("Primero actualiza la precarga para iniciar una ronda.", "alerta");
@@ -155,12 +212,16 @@ async function manejarIniciarRonda(instalacionForzada = null) {
       instalacion_nombre: instalacion.nombre,
       turno_id: turno ? String(turno.id) : null,
       iniciada_en_dispositivo: ahoraIso,
+      fecha_hora_inicio: ahoraIso,
       ultimo_marcaje_en: ahoraIso,
       puntos_esperados: puntosEsperados,
       marcajes_ronda: [],
+      punto_en_edicion: null,
     };
 
     estadoApp.rondaActiva = nuevaRonda;
+    estadoApp.marcajeEnEdicion = null;
+    estadoApp.fotoMarcaje = null;
     await guardarRondaActiva(estadoApp.empresaId, nuevaRonda);
     await encolarEjecucionRonda(
       estadoApp.empresaId,
@@ -179,7 +240,14 @@ async function manejarIniciarRonda(instalacionForzada = null) {
     actualizarCronometroUi();
     await renderizarVistaRonda();
     await actualizarIndicadorRedYPendientes();
-    mostrarNotificacion(`Ronda iniciada en ${instalacion.nombre}. Cronómetro en marcha.`, "exito");
+    mostrarNotificacion(
+      `Ronda iniciada en ${instalacion.nombre}. Escanea el primer punto QR.`,
+      "exito"
+    );
+
+    if (abrirCamara) {
+      await cambiarVista("escanear", { autoActivarCamara: true });
+    }
     return nuevaRonda;
   } catch (err) {
     mostrarNotificacion(err?.message || "No se pudo iniciar la ronda.", "error");
@@ -187,31 +255,44 @@ async function manejarIniciarRonda(instalacionForzada = null) {
   }
 }
 
-async function manejarFinalizarRonda() {
+/**
+ * Cierra la ejecución de ronda activa, guarda el cierre en IndexedDB, resetea el estado
+ * para permitir múltiples rondas consecutivas el mismo día y sincroniza si hay red.
+ * @param {{pedirConfirmacion?: boolean}} [opciones]
+ */
+async function cerrarRondaActiva(opciones = {}) {
+  const { pedirConfirmacion = true } = opciones;
   const ronda = estadoApp.rondaActiva;
   if (!estadoApp.empresaId || !ronda) {
     return;
   }
 
-  const marcadosSet = new Set((ronda.marcajes_ronda || []).map((m) => String(m.punto_control_id)));
-  const marcados = marcadosSet.size;
+  const marcados = contarPuntosDistintosRonda(ronda);
   const esperados = Number(ronda.puntos_esperados || 0);
   const faltantes = Math.max(0, esperados - marcados);
 
-  if (faltantes > 0) {
-    const confirmar = window.confirm(
-      `Aún faltan ${faltantes} punto(s) por marcar (${marcados}/${esperados}). ¿Deseas finalizar la ronda como incompleta?`
-    );
-    if (!confirmar) {
+  if (pedirConfirmacion) {
+    const mensajeConfirmacion =
+      faltantes > 0
+        ? `Aún faltan ${faltantes} punto(s) por marcar (${marcados}/${esperados}). ¿Deseas finalizar la ronda como incompleta?`
+        : `Completaste los ${marcados} puntos de la ronda. ¿Confirmas terminar la ronda?`;
+    if (!window.confirm(mensajeConfirmacion)) {
       return;
     }
-  } else {
-    const confirmar = window.confirm(
-      `Completaste los ${marcados} puntos de la ronda. ¿Confirmas finalizar la ronda?`
-    );
-    if (!confirmar) {
+  }
+
+  // Si quedó un marcaje abierto en edición, consolidarlo antes de cerrar
+  if (estadoApp.marcajeEnEdicion) {
+    const consolidado = await consolidarPuntoEnEdicion({ permitirSinFotoObligatoria: pedirConfirmacion });
+    if (!consolidado) {
       return;
     }
+  }
+
+  await ocultarCamaraQr();
+  const bloquePost = el("bloque-post-escaneo");
+  if (bloquePost) {
+    bloquePost.hidden = true;
   }
 
   const finIso = new Date().toISOString();
@@ -234,23 +315,33 @@ async function manejarFinalizarRonda() {
       puntos_esperados: esperados,
       puntos_marcados: marcados,
     },
-    { etiqueta: `Ronda ${estadoFinal} · ${ronda.instalacion_nombre}` }
+    {
+      etiqueta: `Ronda ${estadoFinal === "FINALIZADA" ? "Completada" : "Incompleta"} · ${ronda.instalacion_nombre}`,
+    }
   );
 
   await limpiarRondaActiva(estadoApp.empresaId);
   estadoApp.rondaActiva = null;
+  estadoApp.marcajeEnEdicion = null;
+  estadoApp.fotoMarcaje = null;
+  estadoApp.gpsActual = null;
+
   actualizarCronometroUi();
-  await renderizarVistaRonda();
+  await cambiarVista("ronda");
   await actualizarIndicadorRedYPendientes();
 
   mostrarNotificacion(
-    `Ronda ${estadoFinal === "FINALIZADA" ? "finalizada" : "cerrada incompleta"} en ${formatearCronometro(duracionSeg)} (${marcados}/${esperados} pts).`,
+    `Ronda ${estadoFinal === "FINALIZADA" ? "completada" : "cerrada incompleta"} en ${formatearCronometro(duracionSeg)} (${marcados}/${esperados} pts).`,
     estadoFinal === "FINALIZADA" ? "exito" : "alerta"
   );
 
   if (navigator.onLine) {
     await ejecutarSincronizacionManual(true);
   }
+}
+
+async function manejarFinalizarRonda() {
+  await cerrarRondaActiva({ pedirConfirmacion: true });
 }
 
 /**
@@ -615,8 +706,8 @@ async function renderizarVistaRonda() {
   listaPuntos.innerHTML = puntosOrdenados
     .map((punto) => {
       const enRondaActual = marcajesDeRondaActiva.get(String(punto.id));
-      const ultimo = estadoPorPunto.get(String(punto.id));
-      let insigniaEstado = '<span class="etiqueta etiqueta--neutro">Sin marcar</span>';
+      const ultimo = !estadoApp.rondaActiva ? estadoPorPunto.get(String(punto.id)) : null;
+      let insigniaEstado = '<span class="etiqueta etiqueta--neutro">Pendiente</span>';
       let etiquetaTramo = "";
       if (enRondaActual) {
         insigniaEstado = `<span class="etiqueta etiqueta--exito">Marcado ${escaparHtml(formatearHoraCorta(enRondaActual.registrado_en_dispositivo))}</span>`;
@@ -669,24 +760,30 @@ async function renderizarVistaCola() {
   }
 
   const cola = await listarPendientes(estadoApp.empresaId);
-  const pendientes = [...cola.marcajes, ...cola.novedades];
+  const pendientes = [...(cola.rondas || []), ...cola.marcajes, ...cola.novedades];
 
   if (pendientes.length === 0 && cola.rechazados.length === 0) {
     contenedorCola.innerHTML =
       '<p class="estado-vacio">No hay registros pendientes. Todo está al día con el servidor.</p>';
   } else {
     const htmlPendientes = pendientes
-      .map(
-        (item) => `
+      .map((item) => {
+        const prefijo =
+          item.tipo === "RONDA"
+            ? "Ronda"
+            : item.tipo === "MARCAJE"
+              ? "Marcaje QR"
+              : "Novedad";
+        return `
         <article class="item-cola item-cola--pendiente">
           <div class="fila-espaciada">
-            <strong>${escaparHtml(item.tipo === "MARCAJE" ? "Marcaje QR" : "Novedad")}: ${escaparHtml(item.etiqueta)}</strong>
+            <strong>${escaparHtml(prefijo)}: ${escaparHtml(item.etiqueta)}</strong>
             <span class="etiqueta etiqueta--ambar">Pendiente</span>
           </div>
           <p class="texto-micro">Capturado: ${escaparHtml(formatearHoraCorta(item.registrado_en_dispositivo))} · UUID ${escaparHtml(item.uuid_cliente.slice(0, 8))}</p>
         </article>
-      `
-      )
+      `;
+      })
       .join("");
 
     const htmlRechazados = cola.rechazados
@@ -755,8 +852,10 @@ async function renderizarVistaCola() {
 /**
  * Cambia la pestaña activa de la navegación inferior.
  * @param {"ronda" | "escanear" | "novedad" | "cola"} nombreVista
+ * @param {{autoActivarCamara?: boolean}} [opciones]
  */
-async function cambiarVista(nombreVista) {
+async function cambiarVista(nombreVista, opciones = {}) {
+  const { autoActivarCamara = false } = opciones;
   estadoApp.vistaActiva = nombreVista;
 
   if (nombreVista !== "escanear" && lectorQr?.estaActivo()) {
@@ -779,6 +878,23 @@ async function cambiarVista(nombreVista) {
     await renderizarVistaRonda();
   } else if (nombreVista === "cola") {
     await renderizarVistaCola();
+  } else if (nombreVista === "escanear") {
+    actualizarCabeceraEscaner();
+    if (estadoApp.marcajeEnEdicion) {
+      await ocultarCamaraQr();
+      mostrarBloquePostEscaneo(estadoApp.marcajeEnEdicion);
+    } else if (estadoApp.rondaActiva && rondaEstaCompleta(estadoApp.rondaActiva)) {
+      await ocultarCamaraQr();
+      mostrarEstadoRondaCompletaSinEdicion();
+    } else {
+      const bloquePost = el("bloque-post-escaneo");
+      if (bloquePost) bloquePost.hidden = true;
+      const bloqueCamara = el("bloque-camara-qr");
+      if (bloqueCamara) bloqueCamara.hidden = false;
+      if (autoActivarCamara || estadoApp.rondaActiva) {
+        await activarCamaraQr();
+      }
+    }
   }
 }
 
@@ -793,48 +909,205 @@ function actualizarBotonCamara() {
   const activo = Boolean(lectorQr?.estaActivo());
   boton.textContent = activo ? "Detener cámara QR" : "Iniciar cámara QR";
   boton.classList.toggle("btn--peligro", activo);
-  boton.classList.toggle("btn--primario", !activo);
+  boton.classList.toggle("btn--secundario", !activo);
+}
+
+/**
+ * Muestra el bloque de cámara y activa automáticamente `html5-qrcode`.
+ */
+async function activarCamaraQr() {
+  const bloqueCamara = el("bloque-camara-qr");
+  const bloquePost = el("bloque-post-escaneo");
+  const errorBox = el("error-validacion-qr");
+
+  if (bloquePost) bloquePost.hidden = true;
+  if (bloqueCamara) bloqueCamara.hidden = false;
+  if (errorBox) {
+    errorBox.hidden = true;
+    errorBox.textContent = "";
+  }
+
+  if (!lectorQr) {
+    return;
+  }
+
+  if (!lectorQr.estaActivo()) {
+    await lectorQr.iniciar(
+      (textoQr) => procesarQrLeido(textoQr),
+      (mensajeError) => {
+        if (errorBox) {
+          errorBox.hidden = false;
+          errorBox.textContent = mensajeError;
+        }
+        mostrarNotificacion(mensajeError, "error");
+      }
+    );
+  }
+  actualizarBotonCamara();
+}
+
+/**
+ * Detiene la cámara `html5-qrcode` y oculta su contenedor en pantalla.
+ */
+async function ocultarCamaraQr() {
+  if (lectorQr?.estaActivo()) {
+    await lectorQr.detener();
+  }
+  actualizarBotonCamara();
+  const bloqueCamara = el("bloque-camara-qr");
+  if (bloqueCamara) {
+    bloqueCamara.hidden = true;
+  }
+}
+
+/**
+ * Muestra el bloque post-escaneo con confirmación del punto, formulario de novedad/foto
+ * y botón "Siguiente punto" o "Terminar ronda" según el progreso.
+ * @param {object} marcajeInfo
+ */
+function mostrarBloquePostEscaneo(marcajeInfo) {
+  const bloquePost = el("bloque-post-escaneo");
+  const resultadoBox = el("resultado-validacion-qr");
+  const gpsInfo = el("estado-gps-marcaje");
+  const etiquetaFotoReq = el("aviso-foto-requerida");
+  const avisoCompleta = el("aviso-ronda-completa");
+  const btnSiguiente = el("btn-siguiente-punto");
+  const btnTerminar = el("btn-terminar-ronda-paso");
+  const formMarcaje = el("form-confirmar-marcaje");
+
+  if (bloquePost) bloquePost.hidden = false;
+  if (formMarcaje) formMarcaje.hidden = false;
+
+  const ronda = estadoApp.rondaActiva;
+  const marcados = contarPuntosDistintosRonda(ronda);
+  const esperados = Number(ronda?.puntos_esperados || 0);
+  const textoProgreso = esperados > 0 ? `Punto ${marcados} de ${esperados}` : `Punto ${marcados}`;
+
+  if (resultadoBox) {
+    resultadoBox.hidden = false;
+    resultadoBox.className = "caja-validacion caja-validacion--exito";
+    resultadoBox.innerHTML = `
+      <strong>✓ Punto registrado: ${escaparHtml(marcajeInfo.punto.nombre)}</strong>
+      <div class="texto-micro">
+        ${escaparHtml(marcajeInfo.instalacion.nombre)} · Código ${escaparHtml(marcajeInfo.punto.codigo_interno)} · ${escaparHtml(formatearHoraCorta(marcajeInfo.registrado_en_dispositivo))} · ${escaparHtml(textoProgreso)}
+      </div>
+    `;
+  }
+
+  if (etiquetaFotoReq) {
+    etiquetaFotoReq.hidden = !marcajeInfo.punto.requiere_foto;
+  }
+
+  if (gpsInfo) {
+    const gps = marcajeInfo.gps;
+    if (!gps) {
+      gpsInfo.textContent = "Obteniendo ubicación GPS...";
+    } else if (gps.latitud !== null && gps.longitud !== null) {
+      gpsInfo.textContent = `GPS registrado (${gps.latitud}, ${gps.longitud} · ±${gps.precision_gps_metros ?? "?"}m)`;
+    } else {
+      gpsInfo.textContent = `GPS no disponible: ${gps.error || "continuar sin coordenadas"}`;
+    }
+  }
+
+  const completa = Boolean(marcajeInfo.ronda_completa || rondaEstaCompleta(ronda));
+  if (avisoCompleta) avisoCompleta.hidden = !completa;
+  if (btnSiguiente) btnSiguiente.hidden = completa;
+  if (btnTerminar) btnTerminar.hidden = !completa;
+}
+
+/**
+ * Caso de respaldo si el usuario navega a "Escanear" cuando la ronda ya alcanzó todos sus puntos
+ * y ya no hay punto en edición: la cámara sigue oculta y ofrece "Terminar ronda".
+ */
+function mostrarEstadoRondaCompletaSinEdicion() {
+  const bloquePost = el("bloque-post-escaneo");
+  const resultadoBox = el("resultado-validacion-qr");
+  const gpsInfo = el("estado-gps-marcaje");
+  const avisoCompleta = el("aviso-ronda-completa");
+  const formMarcaje = el("form-confirmar-marcaje");
+  const btnSiguiente = el("btn-siguiente-punto");
+  const btnTerminar = el("btn-terminar-ronda-paso");
+
+  if (bloquePost) bloquePost.hidden = false;
+  if (resultadoBox) resultadoBox.hidden = true;
+  if (gpsInfo) gpsInfo.textContent = "";
+  if (avisoCompleta) avisoCompleta.hidden = false;
+  if (formMarcaje) formMarcaje.hidden = false;
+  if (btnSiguiente) btnSiguiente.hidden = true;
+  if (btnTerminar) btnTerminar.hidden = false;
+}
+
+/**
+ * Resetea el formulario de novedad/foto del punto actual.
+ */
+function limpiarFormularioPunto() {
+  const formMarcaje = el("form-confirmar-marcaje");
+  if (formMarcaje) {
+    formMarcaje.reset();
+  }
+  const previewMarcaje = el("preview-foto-marcaje");
+  if (previewMarcaje) {
+    previewMarcaje.hidden = true;
+    previewMarcaje.src = "";
+  }
+  const metaFoto = el("meta-foto-marcaje");
+  if (metaFoto) {
+    metaFoto.textContent = "";
+  }
+  const camposExtra = el("campos-extra-novedad-punto");
+  if (camposExtra) {
+    camposExtra.hidden = true;
+  }
+  estadoApp.fotoMarcaje = null;
+  estadoApp.usuarioDesmarcoNovedadPunto = false;
 }
 
 /**
  * Procesa un código QR leído por la cámara o ingresado manualmente:
- * valida SHA-256 offline contra `hash_qr_esperado` y captura GPS.
+ * valida SHA-256 offline, registra el marcaje de inmediato en IndexedDB,
+ * oculta la cámara y muestra confirmación + novedad/foto + Siguiente punto / Terminar ronda.
  * @param {string} textoQr
  */
 async function procesarQrLeido(textoQr) {
-  const resultadoBox = el("resultado-validacion-qr");
-  const formMarcaje = el("form-confirmar-marcaje");
-  const gpsInfo = el("estado-gps-marcaje");
-  const etiquetaFotoReq = el("aviso-foto-requerida");
+  const errorBox = el("error-validacion-qr");
+
+  const empresa = estadoApp.precarga?.empresa;
+  if (empresa && empresa.permite_operacion === false) {
+    const msg = `Operación bloqueada: contrato ${empresa.estado_contrato}.`;
+    if (errorBox) {
+      errorBox.hidden = false;
+      errorBox.textContent = msg;
+    }
+    mostrarNotificacion(msg, "error");
+    return;
+  }
 
   const instalaciones = estadoApp.precarga?.instalaciones || [];
   const turnoActivo = obtenerTurnoActivo();
-  const instalacionActiva = obtenerInstalacionActiva();
+  const instalacionActiva = estadoApp.rondaActiva
+    ? instalaciones.find((i) => String(i.id) === String(estadoApp.rondaActiva.instalacion_id)) ||
+      obtenerInstalacionActiva()
+    : obtenerInstalacionActiva();
 
-  // En turno programado se valida contra la instalación del turno; en ronda libre
-  // se acepta cualquier punto QR válido de cualquier instalación activa de la empresa.
-  const validacion = await validarQrOffline(
-    textoQr,
-    instalaciones,
-    turnoActivo ? instalacionActiva?.id || null : null
-  );
+  // Si hay ronda activa o turno programado, validar que el QR pertenezca a esa instalación
+  const instalacionEsperadaId =
+    estadoApp.rondaActiva?.instalacion_id ||
+    (turnoActivo ? instalacionActiva?.id || null : null);
+
+  const validacion = await validarQrOffline(textoQr, instalaciones, instalacionEsperadaId);
 
   if (!validacion.valido) {
-    estadoApp.qrValidado = null;
-    if (formMarcaje) {
-      formMarcaje.hidden = true;
-    }
-    if (resultadoBox) {
-      resultadoBox.hidden = false;
-      resultadoBox.className = "caja-validacion caja-validacion--error";
-      resultadoBox.textContent = validacion.motivo;
+    if (errorBox) {
+      errorBox.hidden = false;
+      errorBox.textContent = validacion.motivo;
     }
     mostrarNotificacion(validacion.motivo, "error");
     return;
   }
 
-  // En modo ronda libre, si el QR pertenece a otra instalación precargada, seleccionarla automáticamente
+  // En modo ronda libre sin ronda activa, seleccionar automáticamente la instalación del QR
   if (
+    !estadoApp.rondaActiva &&
     !turnoActivo &&
     validacion.instalacion &&
     String(validacion.instalacion.id) !== String(estadoApp.instalacionSeleccionadaId)
@@ -846,193 +1119,282 @@ async function procesarQrLeido(textoQr) {
     }
   }
 
-  // Detener cámara al validar un punto correcto para ahorrar batería
-  if (lectorQr?.estaActivo()) {
-    await lectorQr.detener();
-    actualizarBotonCamara();
+  // Si no hay ronda iniciada para esta instalación, iniciar una automáticamente en IndexedDB
+  if (
+    !estadoApp.rondaActiva ||
+    String(estadoApp.rondaActiva.instalacion_id) !== String(validacion.instalacion.id)
+  ) {
+    const creada = await manejarIniciarRonda(validacion.instalacion, { abrirCamara: false });
+    if (!creada) {
+      return;
+    }
   }
 
-  estadoApp.qrValidado = {
-    qr_escaneado: textoQr.trim(),
-    punto: validacion.punto,
-    instalacion: validacion.instalacion,
+  // Evitar duplicar el mismo punto dentro de la misma ronda activa
+  const yaEscaneado = (estadoApp.rondaActiva.marcajes_ronda || []).some(
+    (m) => String(m.punto_control_id) === String(validacion.punto.id)
+  );
+  if (yaEscaneado) {
+    const msgDuplicado = `El punto "${validacion.punto.nombre}" ya fue escaneado en esta ronda. Escanea un punto pendiente.`;
+    if (errorBox) {
+      errorBox.hidden = false;
+      errorBox.textContent = msgDuplicado;
+    }
+    mostrarNotificacion(msgDuplicado, "alerta");
+    return;
+  }
+
+  // Paso b): Detener y OCULTAR automáticamente la cámara al escanear correctamente
+  await ocultarCamaraQr();
+  if (errorBox) {
+    errorBox.hidden = true;
+    errorBox.textContent = "";
+  }
+
+  const ahoraIso = new Date().toISOString();
+  const refIso =
+    estadoApp.rondaActiva.ultimo_marcaje_en || estadoApp.rondaActiva.iniciada_en_dispositivo;
+  const segundosDesdeAnterior = Math.max(
+    0,
+    Math.round((new Date(ahoraIso).getTime() - new Date(refIso).getTime()) / 1000)
+  );
+
+  const turnoIdMarcaje = turnoActivo ? turnoActivo.id : null;
+  const uuidCliente = generarUuidV4();
+
+  // Registrar el marcaje inmediatamente en IndexedDB en estado BORRADOR (aún sin enviar
+  // hasta que el guardia confirme novedad/foto y pulse "Siguiente punto" o "Terminar ronda")
+  await encolarMarcaje(
+    estadoApp.empresaId,
+    {
+      uuid_cliente: uuidCliente,
+      ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva.uuid_cliente,
+      turno_id: turnoIdMarcaje,
+      instalacion_id: validacion.instalacion.id,
+      punto_control_id: validacion.punto.id,
+      qr_escaneado: textoQr.trim(),
+      latitud: null,
+      longitud: null,
+      precision_gps_metros: null,
+      segundos_desde_anterior: segundosDesdeAnterior,
+      capturado_sin_conexion: !navigator.onLine,
+      observacion: "",
+      evidencia_base64: null,
+      evidencia_mime: null,
+      registrado_en_dispositivo: ahoraIso,
+    },
+    {
+      punto_nombre: validacion.punto.nombre,
+      estado_envio: "BORRADOR",
+    }
+  );
+
+  estadoApp.rondaActiva.ultimo_marcaje_en = ahoraIso;
+  estadoApp.rondaActiva.marcajes_ronda = [
+    ...(estadoApp.rondaActiva.marcajes_ronda || []),
+    {
+      uuid_cliente: uuidCliente,
+      punto_control_id: String(validacion.punto.id),
+      registrado_en_dispositivo: ahoraIso,
+      segundos_desde_anterior: segundosDesdeAnterior,
+    },
+  ];
+
+  const completa = rondaEstaCompleta(estadoApp.rondaActiva);
+
+  const marcajeInfo = {
+    uuid_cliente: uuidCliente,
+    punto: {
+      id: String(validacion.punto.id),
+      nombre: validacion.punto.nombre,
+      codigo_interno: validacion.punto.codigo_interno,
+      requiere_foto: Boolean(validacion.punto.requiere_foto),
+      orden_secuencial: validacion.punto.orden_secuencial,
+    },
+    instalacion: {
+      id: String(validacion.instalacion.id),
+      nombre: validacion.instalacion.nombre,
+    },
+    turno_id: turnoIdMarcaje ? String(turnoIdMarcaje) : null,
+    registrado_en_dispositivo: ahoraIso,
+    gps: null,
+    ronda_completa: completa,
   };
-  estadoApp.fotoMarcaje = null;
 
-  const previewMarcaje = el("preview-foto-marcaje");
-  if (previewMarcaje) {
-    previewMarcaje.hidden = true;
-    previewMarcaje.src = "";
-  }
-  const inputFotoMarcaje = el("input-foto-marcaje");
-  if (inputFotoMarcaje) {
-    inputFotoMarcaje.value = "";
-  }
+  estadoApp.marcajeEnEdicion = marcajeInfo;
+  estadoApp.rondaActiva.punto_en_edicion = marcajeInfo;
+  await guardarRondaActiva(estadoApp.empresaId, estadoApp.rondaActiva);
 
-  if (resultadoBox) {
-    resultadoBox.hidden = false;
-    resultadoBox.className = "caja-validacion caja-validacion--exito";
-    resultadoBox.innerHTML = `
-      <strong>Punto verificado: ${escaparHtml(validacion.punto.nombre)}</strong>
-      <div class="texto-micro">${escaparHtml(validacion.instalacion.nombre)} · Código ${escaparHtml(validacion.punto.codigo_interno)}</div>
-    `;
+  limpiarFormularioPunto();
+  mostrarBloquePostEscaneo(marcajeInfo);
+  actualizarCronometroUi();
+  await renderizarVistaRonda();
+  await actualizarIndicadorRedYPendientes();
+
+  const inputManual = el("input-qr-manual");
+  if (inputManual) {
+    inputManual.value = "";
   }
 
-  if (etiquetaFotoReq) {
-    etiquetaFotoReq.hidden = !validacion.punto.requiere_foto;
-  }
+  mostrarNotificacion(
+    completa
+      ? `Último punto "${validacion.punto.nombre}" registrado. Presiona Terminar ronda.`
+      : `Punto "${validacion.punto.nombre}" registrado en el dispositivo.`,
+    "exito"
+  );
 
-  if (formMarcaje) {
-    formMarcaje.hidden = false;
-  }
-
-  if (gpsInfo) {
-    gpsInfo.textContent = "Obteniendo ubicación GPS...";
-  }
-  const posicion = await obtenerPosicionGps();
+  // Capturar GPS y actualizar el marcaje ya guardado en IndexedDB sin bloquear la UI
+  const posicion = await obtenerPosicionGps({ tiempoLimiteMs: 5000 });
   estadoApp.gpsActual = posicion;
-  if (gpsInfo) {
-    gpsInfo.textContent =
-      posicion.latitud !== null
-        ? `GPS capturado (${posicion.latitud}, ${posicion.longitud} · ±${posicion.precision_gps_metros ?? "?"}m)`
-        : `GPS no disponible: ${posicion.error || "continuar sin coordenadas"}`;
+
+  await actualizarMarcajeLocal(estadoApp.empresaId, uuidCliente, {
+    latitud: posicion.latitud,
+    longitud: posicion.longitud,
+    precision_gps_metros: posicion.precision_gps_metros,
+  });
+
+  if (estadoApp.marcajeEnEdicion && estadoApp.marcajeEnEdicion.uuid_cliente === uuidCliente) {
+    estadoApp.marcajeEnEdicion.gps = posicion;
+    if (estadoApp.rondaActiva?.punto_en_edicion?.uuid_cliente === uuidCliente) {
+      estadoApp.rondaActiva.punto_en_edicion.gps = posicion;
+      await guardarRondaActiva(estadoApp.empresaId, estadoApp.rondaActiva);
+    }
+    const gpsInfo = el("estado-gps-marcaje");
+    if (gpsInfo) {
+      gpsInfo.textContent =
+        posicion.latitud !== null
+          ? `GPS registrado (${posicion.latitud}, ${posicion.longitud} · ±${posicion.precision_gps_metros ?? "?"}m)`
+          : `GPS no disponible: ${posicion.error || "continuar sin coordenadas"}`;
+    }
   }
 }
 
 /**
- * Guarda el marcaje validado en IndexedDB primero (Offline-First) y sincroniza si hay red.
- * @param {SubmitEvent} evento
+ * Paso c): Actualiza el marcaje actual en IndexedDB con la novedad y/o foto ingresadas,
+ * encola una `NovedadRonda` vinculada si corresponde, y lo promueve a `PENDIENTE`.
+ * @param {{permitirSinFotoObligatoria?: boolean}} [opciones]
+ * @returns {Promise<boolean>}
  */
-async function manejarGuardarMarcaje(evento) {
-  evento.preventDefault();
-
-  if (!estadoApp.empresaId || !estadoApp.qrValidado) {
-    mostrarNotificacion("Primero escanea un código QR válido.", "alerta");
-    return;
+async function consolidarPuntoEnEdicion(opciones = {}) {
+  const { permitirSinFotoObligatoria = false } = opciones;
+  const marcaje = estadoApp.marcajeEnEdicion;
+  if (!estadoApp.empresaId || !marcaje) {
+    return true;
   }
 
-  const empresa = estadoApp.precarga?.empresa;
-  if (empresa && empresa.permite_operacion === false) {
+  if (marcaje.punto.requiere_foto && !estadoApp.fotoMarcaje && !permitirSinFotoObligatoria) {
     mostrarNotificacion(
-      `Operación bloqueada: contrato ${empresa.estado_contrato}.`,
-      "error"
-    );
-    return;
-  }
-
-  const turno = obtenerTurnoActivo();
-  const { punto, instalacion, qr_escaneado: qrEscaneado } = estadoApp.qrValidado;
-
-  if (!instalacion) {
-    mostrarNotificacion("No hay una instalación válida asociada al QR escaneado.", "error");
-    return;
-  }
-
-  if (!turno) {
-    estadoApp.instalacionSeleccionadaId = String(instalacion.id);
-  }
-
-  if (punto.requiere_foto && !estadoApp.fotoMarcaje) {
-    mostrarNotificacion(
-      "Este punto de control exige fotografía de evidencia obligatoria.",
+      "Este punto de control exige fotografía de evidencia obligatoria antes de continuar.",
       "alerta"
     );
-    return;
+    return false;
   }
 
   const observacion = el("input-observacion-marcaje")?.value?.trim() || "";
-  const gps = estadoApp.gpsActual || {
+  const checkNovedad = Boolean(el("check-es-novedad-punto")?.checked);
+  const categoria = el("select-categoria-punto")?.value || "INCIDENCIA_OPERATIVA";
+  const severidad = el("select-severidad-punto")?.value || "MEDIA";
+  const gps = marcaje.gps || estadoApp.gpsActual || {
     latitud: null,
     longitud: null,
     precision_gps_metros: null,
   };
 
-  // Si no hay ronda iniciada para esta instalación, iniciar una automáticamente
-  if (
-    !estadoApp.rondaActiva ||
-    String(estadoApp.rondaActiva.instalacion_id) !== String(instalacion.id)
-  ) {
-    await manejarIniciarRonda(instalacion);
-  }
-
-  const ahoraIso = new Date().toISOString();
-  let segundosDesdeAnterior = null;
-  if (estadoApp.rondaActiva) {
-    const refIso =
-      estadoApp.rondaActiva.ultimo_marcaje_en || estadoApp.rondaActiva.iniciada_en_dispositivo;
-    segundosDesdeAnterior = Math.max(
-      0,
-      Math.round((new Date(ahoraIso).getTime() - new Date(refIso).getTime()) / 1000)
-    );
-  }
-
-  const turnoIdMarcaje = turno ? turno.id : null;
-  const uuidCliente = generarUuidV4();
-  await encolarMarcaje(
+  await actualizarMarcajeLocal(
     estadoApp.empresaId,
+    marcaje.uuid_cliente,
     {
-      uuid_cliente: uuidCliente,
-      ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva?.uuid_cliente || null,
-      turno_id: turnoIdMarcaje,
-      instalacion_id: instalacion.id,
-      punto_control_id: punto.id,
-      qr_escaneado: qrEscaneado,
-      latitud: gps.latitud,
-      longitud: gps.longitud,
-      precision_gps_metros: gps.precision_gps_metros,
-      segundos_desde_anterior: segundosDesdeAnterior,
-      capturado_sin_conexion: !navigator.onLine,
       observacion,
       evidencia_base64: estadoApp.fotoMarcaje?.evidencia_base64 || null,
       evidencia_mime: estadoApp.fotoMarcaje?.evidencia_mime || null,
-      registrado_en_dispositivo: ahoraIso,
+      latitud: gps.latitud,
+      longitud: gps.longitud,
+      precision_gps_metros: gps.precision_gps_metros,
     },
-    { punto_nombre: punto.nombre }
+    { confirmarParaEnvio: true }
   );
+
+  // Respetar el estado del checkbox de novedad (se auto-marca al escribir texto
+  // salvo que el guardia lo desmarque explícitamente para observaciones benignas)
+  const debeCrearNovedad = checkNovedad;
+  if (debeCrearNovedad) {
+    await encolarNovedad(estadoApp.empresaId, {
+      uuid_cliente: generarUuidV4(),
+      ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva?.uuid_cliente || null,
+      registro_ronda_uuid_cliente: marcaje.uuid_cliente,
+      turno_id: marcaje.turno_id,
+      instalacion_id: marcaje.instalacion.id,
+      categoria,
+      severidad,
+      titulo: `Novedad en ${marcaje.punto.nombre}`.slice(0, 120),
+      descripcion:
+        observacion || `Evidencia fotográfica registrada en ${marcaje.punto.nombre}.`,
+      latitud: gps.latitud,
+      longitud: gps.longitud,
+      evidencia_base64: estadoApp.fotoMarcaje?.evidencia_base64 || null,
+      evidencia_mime: estadoApp.fotoMarcaje?.evidencia_mime || null,
+      registrado_en_dispositivo: new Date().toISOString(),
+    });
+  }
+
+  estadoApp.ultimoMarcajeUuid = marcaje.uuid_cliente;
+  estadoApp.ultimoMarcajeInstalacionId = String(marcaje.instalacion.id);
+  estadoApp.ultimoMarcajeTurnoId = marcaje.turno_id ? String(marcaje.turno_id) : null;
+  estadoApp.marcajeEnEdicion = null;
 
   if (estadoApp.rondaActiva) {
-    estadoApp.rondaActiva.ultimo_marcaje_en = ahoraIso;
-    estadoApp.rondaActiva.marcajes_ronda = [
-      ...(estadoApp.rondaActiva.marcajes_ronda || []),
-      {
-        punto_control_id: String(punto.id),
-        registrado_en_dispositivo: ahoraIso,
-        segundos_desde_anterior: segundosDesdeAnterior,
-      },
-    ];
+    estadoApp.rondaActiva.punto_en_edicion = null;
     await guardarRondaActiva(estadoApp.empresaId, estadoApp.rondaActiva);
-    actualizarCronometroUi();
   }
 
-  estadoApp.ultimoMarcajeUuid = uuidCliente;
-  estadoApp.ultimoMarcajeInstalacionId = String(instalacion.id);
-  estadoApp.ultimoMarcajeTurnoId = turnoIdMarcaje ? String(turnoIdMarcaje) : null;
-  estadoApp.qrValidado = null;
-  estadoApp.fotoMarcaje = null;
-
-  const formMarcaje = el("form-confirmar-marcaje");
-  if (formMarcaje) {
-    formMarcaje.reset();
-    formMarcaje.hidden = true;
+  limpiarFormularioPunto();
+  const bloquePost = el("bloque-post-escaneo");
+  if (bloquePost) {
+    bloquePost.hidden = true;
   }
-  const resultadoBox = el("resultado-validacion-qr");
-  if (resultadoBox) {
-    resultadoBox.hidden = true;
-  }
-
-  mostrarNotificacion(
-    navigator.onLine
-      ? `Marcaje "${punto.nombre}" guardado. Sincronizando...`
-      : `Marcaje "${punto.nombre}" guardado offline en el dispositivo.`,
-    navigator.onLine ? "exito" : "alerta"
-  );
 
   await actualizarIndicadorRedYPendientes();
   await renderizarVistaRonda();
+  return true;
+}
 
-  if (navigator.onLine) {
-    await ejecutarSincronizacionManual(true);
+/**
+ * Paso d): Al presionar "Siguiente punto", consolida el marcaje/novedad del punto anterior,
+ * oculta su bloque y vuelve a activar la cámara para escanear el siguiente punto.
+ * @param {SubmitEvent} evento
+ */
+async function manejarSiguientePunto(evento) {
+  evento.preventDefault();
+
+  // Si la ronda ya se completó y el usuario envió el form (ej. tecla Enter), terminar ronda
+  if (estadoApp.marcajeEnEdicion?.ronda_completa || rondaEstaCompleta(estadoApp.rondaActiva)) {
+    await manejarTerminarRondaDesdePaso();
+    return;
   }
+
+  const consolidado = await consolidarPuntoEnEdicion();
+  if (!consolidado) {
+    return;
+  }
+
+  // Sincronización en segundo plano sin retrasar la reactivación de la cámara
+  if (navigator.onLine) {
+    ejecutarSincronizacionManual(true).catch(() => {});
+  }
+
+  await activarCamaraQr();
+}
+
+/**
+ * Paso e): Al presionar "Terminar ronda" tras completar los puntos establecidos,
+ * consolida el último punto (novedad/foto) y cierra la ejecución de ronda.
+ */
+async function manejarTerminarRondaDesdePaso() {
+  const consolidado = await consolidarPuntoEnEdicion();
+  if (!consolidado) {
+    return;
+  }
+  await cerrarRondaActiva({ pedirConfirmacion: false });
 }
 
 /**
@@ -1184,9 +1546,42 @@ async function cargarPrecargaInicial(anunciar = false) {
       estadoApp.instalacionSeleccionadaId = String(estadoApp.rondaActiva.instalacion_id);
     }
 
+    // Restaurar punto en edición si la app se recargó tras escanear un QR
+    if (estadoApp.rondaActiva?.punto_en_edicion?.uuid_cliente) {
+      const puntoPendiente = estadoApp.rondaActiva.punto_en_edicion;
+      const itemCola = await obtenerItemCola(estadoApp.empresaId, puntoPendiente.uuid_cliente);
+      if (itemCola && itemCola.estado_envio === "BORRADOR") {
+        estadoApp.marcajeEnEdicion = puntoPendiente;
+        if (itemCola.payload?.evidencia_base64) {
+          const mime = itemCola.payload.evidencia_mime || "image/jpeg";
+          estadoApp.fotoMarcaje = {
+            evidencia_base64: itemCola.payload.evidencia_base64,
+            evidencia_mime: mime,
+            vista_previa_data_url: `data:${mime};base64,${itemCola.payload.evidencia_base64}`,
+          };
+          const preview = el("preview-foto-marcaje");
+          if (preview) {
+            preview.src = estadoApp.fotoMarcaje.vista_previa_data_url;
+            preview.hidden = false;
+          }
+        }
+        const inputObs = el("input-observacion-marcaje");
+        if (inputObs && itemCola.payload?.observacion) {
+          inputObs.value = itemCola.payload.observacion;
+        }
+      } else {
+        estadoApp.rondaActiva.punto_en_edicion = null;
+        await guardarRondaActiva(estadoApp.empresaId, estadoApp.rondaActiva);
+      }
+    }
+
     actualizarCronometroUi();
     await renderizarVistaRonda();
     await actualizarIndicadorRedYPendientes();
+
+    if (estadoApp.marcajeEnEdicion) {
+      await cambiarVista("escanear");
+    }
 
     if (anunciar) {
       mostrarNotificacion(
@@ -1289,7 +1684,7 @@ function vincularEventosInterfaz() {
   });
 
   el("btn-ir-escanear")?.addEventListener("click", () => {
-    cambiarVista("escanear");
+    cambiarVista("escanear", { autoActivarCamara: true });
   });
 
   // Selector de turno activo o instalación en modo ronda libre
@@ -1325,11 +1720,7 @@ function vincularEventosInterfaz() {
       actualizarBotonCamara();
       return;
     }
-    await lectorQr.iniciar(
-      (textoQr) => procesarQrLeido(textoQr),
-      (mensajeError) => mostrarNotificacion(mensajeError, "error")
-    );
-    actualizarBotonCamara();
+    await activarCamaraQr();
   });
 
   // Ingreso de contingencia QR (si la cámara falla o para pruebas en terreno)
@@ -1359,12 +1750,48 @@ function vincularEventosInterfaz() {
       if (meta) {
         meta.textContent = `Foto comprimida: ${foto.ancho}×${foto.alto}px · ${foto.tamano_kb} KB (JPEG)`;
       }
+      // Persistir la foto comprimida en IndexedDB inmediatamente sobre el marcaje en edición
+      if (estadoApp.empresaId && estadoApp.marcajeEnEdicion?.uuid_cliente) {
+        await actualizarMarcajeLocal(estadoApp.empresaId, estadoApp.marcajeEnEdicion.uuid_cliente, {
+          evidencia_base64: foto.evidencia_base64,
+          evidencia_mime: foto.evidencia_mime,
+        });
+      }
     } catch (error) {
       mostrarNotificacion(error.message || "Error al procesar la foto.", "error");
     }
   });
 
-  el("form-confirmar-marcaje")?.addEventListener("submit", manejarGuardarMarcaje);
+  // Auto-habilitar opción de novedad al escribir observación en el punto
+  el("input-observacion-marcaje")?.addEventListener("input", (ev) => {
+    const texto = ev.target.value?.trim() || "";
+    const checkNovedad = el("check-es-novedad-punto");
+    const camposExtra = el("campos-extra-novedad-punto");
+    if (texto.length > 0 && !estadoApp.usuarioDesmarcoNovedadPunto) {
+      if (checkNovedad) checkNovedad.checked = true;
+      if (camposExtra) camposExtra.hidden = false;
+    } else if (texto.length === 0 && !estadoApp.usuarioDesmarcoNovedadPunto) {
+      if (checkNovedad) checkNovedad.checked = false;
+      if (camposExtra) camposExtra.hidden = true;
+    }
+  });
+
+  el("check-es-novedad-punto")?.addEventListener("change", (ev) => {
+    const marcado = Boolean(ev.target.checked);
+    estadoApp.usuarioDesmarcoNovedadPunto = !marcado;
+    const camposExtra = el("campos-extra-novedad-punto");
+    if (camposExtra) {
+      camposExtra.hidden = !marcado;
+    }
+  });
+
+  // Paso d) Siguiente punto (envío del formulario del punto actual)
+  el("form-confirmar-marcaje")?.addEventListener("submit", manejarSiguientePunto);
+
+  // Paso e) Terminar ronda (visible al completar los puntos de la ronda)
+  el("btn-terminar-ronda-paso")?.addEventListener("click", () => {
+    manejarTerminarRondaDesdePaso();
+  });
 
   // Foto de evidencia en novedad (compresión <canvas> 800px JPEG 0.7)
   el("input-foto-novedad")?.addEventListener("change", async (ev) => {

@@ -29,6 +29,7 @@ from aplicaciones.rondas.servicios import (
     eliminar_ejecucion_ronda_empresa,
     eliminar_registro_ronda_empresa,
     obtener_datos_reporte_empresa,
+    obtener_detalle_ronda,
     obtener_rondas_en_vivo,
     procesar_lote_rondas,
 )
@@ -71,6 +72,49 @@ def _exigir_empresa_y_rol(request: HttpRequest, roles_permitidos: set[str]) -> E
             "Acceso denegado: no cuenta con empresa activa o rol autorizado."
         )
     return empresa
+
+
+def _normalizar_filtro_novedad(valor: str) -> str:
+    limpio = valor.strip().lower()
+    return limpio if limpio in {"con", "sin"} else ""
+
+
+def _resolver_contexto_supervision(
+    request: HttpRequest,
+    *,
+    origen_parametros: str = "GET",
+) -> tuple[Empresa | None, bool, list[Empresa], str]:
+    """Resuelve empresa activa y permisos para supervisión.
+
+    - ``ADMIN_EMPRESA`` y ``SUPERVISOR`` quedan aislados a ``request.user.empresa`` e
+      ignoran cualquier parámetro ``empresa`` enviado por el cliente.
+    - ``SUPER_ADMIN`` puede filtrar opcionalmente por ``?empresa=<uuid>``.
+    """
+    usuario = request.user
+    if not usuario.is_authenticated or not usuario.is_active:
+        raise PermissionDenied("Acceso denegado: sesión inactiva.")
+
+    es_superadmin = (
+        getattr(usuario, "rol", None) == Usuario.Rol.SUPER_ADMINISTRADOR
+        or bool(usuario.is_superuser)
+    )
+    if es_superadmin:
+        empresas = list(Empresa.objects.filter(activa=True).order_by("razon_social"))
+        fuente = request.POST if origen_parametros == "POST" else request.GET
+        raw_empresa = fuente.get("empresa", "").strip()
+        empresa_seleccionada: Empresa | None = None
+        if raw_empresa:
+            try:
+                emp_uuid = uuid.UUID(raw_empresa)
+            except ValueError:
+                emp_uuid = None
+            if emp_uuid is not None:
+                empresa_seleccionada = next((e for e in empresas if e.id == emp_uuid), None)
+        filtro_empresa = str(empresa_seleccionada.id) if empresa_seleccionada is not None else ""
+        return empresa_seleccionada, True, empresas, filtro_empresa
+
+    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+    return empresa, False, [], ""
 
 
 # =============================================================================
@@ -116,25 +160,47 @@ class SincronizarMovilVista(RequiereContratoActivoMixin, APIView):
 @require_GET
 def panel_supervision_vista(request: HttpRequest) -> HttpResponse:
     """``GET /panel/`` — Tablero principal de supervisión en vivo aislado por empresa."""
-    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+    empresa, es_superadmin, empresas, filtro_empresa = _resolver_contexto_supervision(
+        request, origen_parametros="GET"
+    )
 
     filtro_instalacion = request.GET.get("instalacion", "").strip()
     filtro_guardia = request.GET.get("guardia", "").strip()
     filtro_fecha = request.GET.get("fecha", "").strip()
+    filtro_novedad = _normalizar_filtro_novedad(request.GET.get("novedad", ""))
 
-    instalaciones = list(
-        Instalacion.objects.por_empresa(empresa).filter(activa=True).order_by("nombre")
-    )
-    guardias = list(
-        Usuario.objects.por_empresa(empresa)
-        .filter(rol=Usuario.Rol.GUARDIA, is_active=True)
-        .order_by("first_name", "last_name", "username")
-    )
+    if empresa is not None:
+        instalaciones = list(
+            Instalacion.objects.por_empresa(empresa).filter(activa=True).order_by("nombre")
+        )
+        guardias = list(
+            Usuario.objects.por_empresa(empresa)
+            .filter(rol=Usuario.Rol.GUARDIA, is_active=True)
+            .order_by("first_name", "last_name", "username")
+        )
+    else:
+        instalaciones = list(
+            Instalacion.objects.filter(empresa__activa=True, activa=True)
+            .select_related("empresa")
+            .order_by("empresa__razon_social", "nombre")
+        )
+        guardias = list(
+            Usuario.objects.filter(
+                empresa__activa=True,
+                rol=Usuario.Rol.GUARDIA,
+                is_active=True,
+            )
+            .select_related("empresa")
+            .order_by("first_name", "last_name", "username")
+        )
+
     datos_vivo = obtener_rondas_en_vivo(
         empresa,
         instalacion_id=filtro_instalacion,
         guardia_id=filtro_guardia,
         fecha=filtro_fecha,
+        novedad=filtro_novedad,
+        permitir_todas_empresas=es_superadmin,
     )
 
     return render(
@@ -142,11 +208,15 @@ def panel_supervision_vista(request: HttpRequest) -> HttpResponse:
         "panel/supervision.html",
         {
             "empresa": empresa,
+            "es_superadmin": es_superadmin,
+            "empresas": empresas,
             "instalaciones": instalaciones,
             "guardias": guardias,
+            "filtro_empresa": filtro_empresa,
             "filtro_instalacion": filtro_instalacion,
             "filtro_guardia": filtro_guardia,
             "filtro_fecha": filtro_fecha,
+            "filtro_novedad": filtro_novedad,
             **datos_vivo,
         },
     )
@@ -155,16 +225,60 @@ def panel_supervision_vista(request: HttpRequest) -> HttpResponse:
 @login_required
 @require_GET
 def rondas_en_vivo_parcial_vista(request: HttpRequest) -> HttpResponse:
-    """``GET /panel/rondas/vivo/`` — Parcial HTMX con filtros ``instalacion``, ``guardia`` y ``fecha``."""
-    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+    """``GET /panel/rondas/vivo/`` — Parcial HTMX filtrable por empresa, instalación, guardia, fecha y novedad."""
+    empresa, es_superadmin, empresas, filtro_empresa = _resolver_contexto_supervision(
+        request, origen_parametros="GET"
+    )
+    filtro_instalacion = request.GET.get("instalacion", "").strip()
+    filtro_guardia = request.GET.get("guardia", "").strip()
+    filtro_fecha = request.GET.get("fecha", "").strip()
+    filtro_novedad = _normalizar_filtro_novedad(request.GET.get("novedad", ""))
 
     datos_vivo = obtener_rondas_en_vivo(
         empresa,
-        instalacion_id=request.GET.get("instalacion", "").strip(),
-        guardia_id=request.GET.get("guardia", "").strip(),
-        fecha=request.GET.get("fecha", "").strip(),
+        instalacion_id=filtro_instalacion,
+        guardia_id=filtro_guardia,
+        fecha=filtro_fecha,
+        novedad=filtro_novedad,
+        permitir_todas_empresas=es_superadmin,
     )
-    return render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+    return render(
+        request,
+        "panel/parciales/tabla_rondas_vivo.html",
+        {
+            "empresa": empresa,
+            "es_superadmin": es_superadmin,
+            "empresas": empresas,
+            "filtro_empresa": filtro_empresa,
+            "filtro_instalacion": filtro_instalacion,
+            "filtro_guardia": filtro_guardia,
+            "filtro_fecha": filtro_fecha,
+            "filtro_novedad": filtro_novedad,
+            **datos_vivo,
+        },
+    )
+
+
+@login_required
+@require_GET
+def detalle_ronda_vista(request: HttpRequest, ronda_id: uuid.UUID) -> HttpResponse:
+    """``GET /panel/rondas/<uuid:ronda_id>/`` — Detalle de ronda con mapa GPS interactivo."""
+    empresa, es_superadmin, _, _ = _resolver_contexto_supervision(
+        request, origen_parametros="GET"
+    )
+    datos_detalle = obtener_detalle_ronda(
+        ronda_id,
+        empresa=empresa,
+        permitir_todas_empresas=es_superadmin,
+    )
+    return render(
+        request,
+        "panel/detalle_ronda.html",
+        {
+            "es_superadmin": es_superadmin,
+            **datos_detalle,
+        },
+    )
 
 
 @login_required
@@ -188,8 +302,13 @@ def eliminar_ejecucion_ronda_vista(request: HttpRequest, ronda_id: uuid.UUID) ->
         instalacion_id=request.POST.get("instalacion", "").strip(),
         guardia_id=request.POST.get("guardia", "").strip(),
         fecha=request.POST.get("fecha", "").strip(),
+        novedad=_normalizar_filtro_novedad(request.POST.get("novedad", "")),
     )
-    respuesta = render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+    respuesta = render(
+        request,
+        "panel/parciales/tabla_rondas_vivo.html",
+        {"empresa": empresa, "es_superadmin": False, **datos_vivo},
+    )
     respuesta["HX-Trigger"] = json.dumps(
         {"centriq:toast": {"icono": "success", "titulo": "Ronda eliminada"}},
         ensure_ascii=False,
@@ -218,8 +337,13 @@ def eliminar_registro_ronda_vista(request: HttpRequest, registro_id: uuid.UUID) 
         instalacion_id=request.POST.get("instalacion", "").strip(),
         guardia_id=request.POST.get("guardia", "").strip(),
         fecha=request.POST.get("fecha", "").strip(),
+        novedad=_normalizar_filtro_novedad(request.POST.get("novedad", "")),
     )
-    respuesta = render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+    respuesta = render(
+        request,
+        "panel/parciales/tabla_rondas_vivo.html",
+        {"empresa": empresa, "es_superadmin": False, **datos_vivo},
+    )
     respuesta["HX-Trigger"] = json.dumps(
         {"centriq:toast": {"icono": "success", "titulo": "Marcaje eliminado"}},
         ensure_ascii=False,
