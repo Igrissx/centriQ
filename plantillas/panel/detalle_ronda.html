@@ -158,51 +158,6 @@
 </section>
 {% endif %}
 
-<!-- Mapa Interactivo GPS con Leaflet + OpenStreetMap -->
-<section class="panel-tarjeta" aria-label="Mapa de recorrido GPS">
-  <div class="panel-tarjeta__cabecera">
-    <h2 class="panel-tarjeta__titulo">Recorrido GPS de la ronda</h2>
-    <div class="mapa-leyenda">
-      <span class="mapa-leyenda__item">
-        <span class="mapa-leyenda__punto mapa-leyenda__punto--normal" aria-hidden="true"></span>
-        Marcaje normal (1..N)
-      </span>
-      <span class="mapa-leyenda__item">
-        <span class="mapa-leyenda__punto mapa-leyenda__punto--alerta" aria-hidden="true"></span>
-        Atrasado
-      </span>
-      <span class="mapa-leyenda__item">
-        <span class="mapa-leyenda__punto mapa-leyenda__punto--novedad" aria-hidden="true"></span>
-        Con novedad / alerta
-      </span>
-    </div>
-  </div>
-
-  <div class="panel-tarjeta__cuerpo">
-    {% if tiene_coordenadas_mapa %}
-      <div id="aviso-gps-parcial" class="aviso-gps-parcial" hidden></div>
-      <div
-        id="mapa-ronda-leaflet"
-        class="mapa-ronda-contenedor"
-        role="region"
-        aria-label="Mapa interactivo con la ubicación GPS y orden de los puntos escaneados"
-      ></div>
-    {% else %}
-      <div class="estado-vacio">
-        <div class="estado-vacio__icono" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
-          </svg>
-        </div>
-        <div class="estado-vacio__titulo">Sin coordenadas GPS registradas en esta ronda</div>
-        <p class="estado-vacio__texto">
-          Ninguno de los marcajes o novedades de este recorrido cuenta con latitud y longitud (por ejemplo, escaneo en interior sin señal GPS o permiso desactivado).
-        </p>
-      </div>
-    {% endif %}
-  </div>
-</section>
-
 <!-- Listado Cronológico de Puntos Escaneados -->
 <section class="panel-tarjeta" aria-label="Listado cronológico de marcajes">
   <div class="panel-tarjeta__cabecera">
@@ -463,6 +418,51 @@
         Esta ronda finalizó sin incidentes ni reportes fotográficos adicionales.
       </p>
     </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Mapa Interactivo GPS con Leaflet -->
+<section class="panel-tarjeta" aria-label="Mapa de recorrido GPS">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Recorrido GPS de la ronda</h2>
+    <div class="mapa-leyenda">
+      <span class="mapa-leyenda__item">
+        <span class="mapa-leyenda__punto mapa-leyenda__punto--normal" aria-hidden="true"></span>
+        Marcaje normal (1..N)
+      </span>
+      <span class="mapa-leyenda__item">
+        <span class="mapa-leyenda__punto mapa-leyenda__punto--alerta" aria-hidden="true"></span>
+        Atrasado
+      </span>
+      <span class="mapa-leyenda__item">
+        <span class="mapa-leyenda__punto mapa-leyenda__punto--novedad" aria-hidden="true"></span>
+        Con novedad / alerta
+      </span>
+    </div>
+  </div>
+
+  <div class="panel-tarjeta__cuerpo">
+    {% if tiene_coordenadas_mapa %}
+      <div id="aviso-gps-parcial" class="aviso-gps-parcial" hidden></div>
+      <div
+        id="mapa-ronda-leaflet"
+        class="mapa-ronda-contenedor"
+        role="region"
+        aria-label="Mapa interactivo con la ubicación GPS y orden de los puntos escaneados"
+      ></div>
+    {% else %}
+      <div class="estado-vacio">
+        <div class="estado-vacio__icono" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+        </div>
+        <div class="estado-vacio__titulo">Sin coordenadas GPS registradas en esta ronda</div>
+        <p class="estado-vacio__texto">
+          Ninguno de los marcajes o novedades de este recorrido cuenta con latitud y longitud (por ejemplo, escaneo en interior sin señal GPS o permiso desactivado).
+        </p>
+      </div>
     {% endif %}
   </div>
 </section>
