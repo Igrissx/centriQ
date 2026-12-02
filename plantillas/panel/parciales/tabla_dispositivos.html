@@ -1,3 +1,53 @@
+{% if vinculacion_generada %}
+<div class="alerta-vinculacion-generada" role="status" aria-live="polite">
+  <div class="alerta-vinculacion-generada__cabecera">
+    <div>
+      <div class="alerta-vinculacion-generada__titulo">Código de vinculación generado (uso único · 24h)</div>
+      <div class="alerta-vinculacion-generada__meta">
+        Instalación: <strong>{{ vinculacion_generada.instalacion_nombre }}</strong>
+        {% if vinculacion_generada.nombre_dispositivo %}
+        · Dispositivo: <strong>{{ vinculacion_generada.nombre_dispositivo }}</strong>
+        {% endif %}
+        {% if vinculacion_generada.expira_en_dt %}
+        · Expira: <strong>{{ vinculacion_generada.expira_en_dt|date:"d/m/Y H:i" }}</strong>
+        {% endif %}
+      </div>
+    </div>
+    <button
+      type="button"
+      class="alerta-vinculacion-generada__cerrar"
+      onclick="this.closest('.alerta-vinculacion-generada').remove()"
+      aria-label="Ocultar código generado"
+    >&times;</button>
+  </div>
+
+  <div class="alerta-vinculacion-generada__cuerpo">
+    <div class="alerta-vinculacion-generada__codigo-caja">
+      <span class="modal-vinculacion__etiqueta">Código para ingresar en la PWA</span>
+      <div class="alerta-vinculacion-generada__codigo">{{ vinculacion_generada.codigo_vinculacion }}</div>
+    </div>
+    <div class="alerta-vinculacion-generada__enlace-caja">
+      <span class="modal-vinculacion__etiqueta">Enlace directo para abrir en el teléfono</span>
+      <div class="modal-vinculacion__enlace">{{ vinculacion_generada.enlace_vinculacion }}</div>
+      <div class="alerta-vinculacion-generada__acciones">
+        <button
+          type="button"
+          class="btn btn-primario btn-sm"
+          data-copiar-texto="{{ vinculacion_generada.codigo_vinculacion }}"
+          data-copiar-feedback="✓ Código copiado"
+        >Copiar código</button>
+        <button
+          type="button"
+          class="btn btn-secundario btn-sm"
+          data-copiar-texto="{{ vinculacion_generada.enlace_vinculacion }}"
+          data-copiar-feedback="✓ Enlace copiado"
+        >Copiar enlace</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% if dispositivos %}
 <div class="tabla-contenedor">
   <table class="tabla-centriq">

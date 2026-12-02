@@ -437,6 +437,22 @@
   // Delegación global de clics del panel de gestión
   // -------------------------------------------------------------------------
   document.addEventListener("click", function (evento) {
+    const copiarBtn = evento.target.closest("[data-copiar-texto]");
+    if (copiarBtn) {
+      const texto = copiarBtn.getAttribute("data-copiar-texto") || "";
+      const feedback = copiarBtn.getAttribute("data-copiar-feedback") || "✓ Copiado";
+      if (texto) {
+        copiarAlPortapapeles(texto).then(function () {
+          const textoOriginal = copiarBtn.textContent;
+          copiarBtn.textContent = feedback;
+          window.setTimeout(function () {
+            copiarBtn.textContent = textoOriginal;
+          }, 2000);
+        });
+      }
+      return;
+    }
+
     const quitarFilaBtn = evento.target.closest("[data-quitar-fila-punto]");
     if (quitarFilaBtn && listaPuntosLote) {
       const filaQuitar = quitarFilaBtn.closest("[data-fila-punto]");

@@ -713,34 +713,40 @@ def crear_dispositivo_vista(request: HttpRequest) -> HttpResponse:
         return _respuesta_error_htmx(str(exc), prohibido=True)
 
     enlace_vinculacion = request.build_absolute_uri(f"/pwa/?vincular={codigo_legible}")
+    datos_vinculacion = {
+        "dispositivo_id": str(dispositivo.id),
+        "codigo_vinculacion": codigo_legible,
+        "enlace_vinculacion": enlace_vinculacion,
+        "expira_en": (
+            dispositivo.codigo_vinculacion_expira_en.isoformat()
+            if dispositivo.codigo_vinculacion_expira_en
+            else ""
+        ),
+        "expira_en_dt": dispositivo.codigo_vinculacion_expira_en,
+        "instalacion_nombre": dispositivo.instalacion.nombre,
+        "nombre_dispositivo": dispositivo.nombre_dispositivo,
+    }
     respuesta = render(
         request,
         "panel/parciales/tabla_dispositivos.html",
         {
             "dispositivos": listar_dispositivos_empresa(empresa),
             "instalaciones": listar_instalaciones_empresa(empresa),
+            "vinculacion_generada": datos_vinculacion,
         },
     )
     respuesta["HX-Trigger"] = json.dumps(
         {
             "centriq:dispositivo_vinculacion": {
-                "dispositivo_id": str(dispositivo.id),
-                "codigo_vinculacion": codigo_legible,
-                "enlace_vinculacion": enlace_vinculacion,
-                "expira_en": (
-                    dispositivo.codigo_vinculacion_expira_en.isoformat()
-                    if dispositivo.codigo_vinculacion_expira_en
-                    else ""
-                ),
-                "instalacion_nombre": dispositivo.instalacion.nombre,
-                "nombre_dispositivo": dispositivo.nombre_dispositivo,
-            },
-            "centriq:toast": {
-                "icono": "success",
-                "titulo": "Código de vinculación generado (vigencia 24h)",
+                "dispositivo_id": datos_vinculacion["dispositivo_id"],
+                "codigo_vinculacion": datos_vinculacion["codigo_vinculacion"],
+                "enlace_vinculacion": datos_vinculacion["enlace_vinculacion"],
+                "expira_en": datos_vinculacion["expira_en"],
+                "instalacion_nombre": datos_vinculacion["instalacion_nombre"],
+                "nombre_dispositivo": datos_vinculacion["nombre_dispositivo"],
             },
         },
-        ensure_ascii=False,
+        ensure_ascii=True,
     )
     return respuesta
 
