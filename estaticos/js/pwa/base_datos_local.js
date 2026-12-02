@@ -292,6 +292,93 @@ export async function buscarPuntoPorHashQr(empresaId, hashQr) {
 }
 
 /**
+ * Persiste la ronda actualmente en curso en el dispositivo (sobrevive recargas offline).
+ * @param {string} empresaId
+ * @param {object} rondaActiva
+ */
+export async function guardarRondaActiva(empresaId, rondaActiva) {
+  await ejecutarTransaccion(empresaId, ALMACEN_PRECARGA, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_PRECARGA).put({
+      clave: "ronda_activa",
+      datos: rondaActiva,
+      actualizado_en: new Date().toISOString(),
+    });
+  });
+}
+
+/**
+ * Recupera la ronda en curso almacenada localmente (o null si no hay ronda iniciada).
+ * @param {string} empresaId
+ * @returns {Promise<object | null>}
+ */
+export async function obtenerRondaActiva(empresaId) {
+  const bd = await abrirBaseDatosEmpresa(empresaId);
+  const tx = bd.transaction(ALMACEN_PRECARGA, "readonly");
+  const registro = await aPromesa(tx.objectStore(ALMACEN_PRECARGA).get("ronda_activa"));
+  return registro?.datos || null;
+}
+
+/**
+ * Elimina la ronda activa tras finalizarla.
+ * @param {string} empresaId
+ */
+export async function limpiarRondaActiva(empresaId) {
+  await ejecutarTransaccion(empresaId, ALMACEN_PRECARGA, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_PRECARGA).delete("ronda_activa");
+  });
+}
+
+/**
+ * Encola una ejecución de ronda (inicio o cierre) para sincronizar con el backend.
+ * @param {string} empresaId
+ * @param {object} entradaRonda
+ * @param {object} [metadatosUi]
+ */
+export async function encolarEjecucionRonda(empresaId, entradaRonda, metadatosUi = {}) {
+  const uuidCliente = entradaRonda.uuid_cliente || generarUuidV4();
+  const iniciadaEn = entradaRonda.iniciada_en_dispositivo || new Date().toISOString();
+  const turnoIdNormalizado =
+    entradaRonda.turno_id !== null &&
+    entradaRonda.turno_id !== undefined &&
+    String(entradaRonda.turno_id).trim() !== ""
+      ? String(entradaRonda.turno_id)
+      : null;
+
+  const payload = {
+    uuid_cliente: uuidCliente,
+    instalacion_id: String(entradaRonda.instalacion_id),
+    turno_id: turnoIdNormalizado,
+    estado: String(entradaRonda.estado || "EN_CURSO"),
+    iniciada_en_dispositivo: iniciadaEn,
+    finalizada_en_dispositivo: entradaRonda.finalizada_en_dispositivo || null,
+    duracion_segundos:
+      entradaRonda.duracion_segundos !== undefined && entradaRonda.duracion_segundos !== null
+        ? Math.max(0, Number(entradaRonda.duracion_segundos))
+        : null,
+    puntos_esperados: Number(entradaRonda.puntos_esperados || 0),
+    puntos_marcados: Number(entradaRonda.puntos_marcados || 0),
+    observacion_cierre: String(entradaRonda.observacion_cierre || "").slice(0, 300),
+  };
+
+  const itemCola = {
+    uuid_cliente: uuidCliente,
+    tipo: "RONDA",
+    estado_envio: "PENDIENTE",
+    motivo_rechazo: null,
+    intentos: 0,
+    registrado_en_dispositivo: payload.finalizada_en_dispositivo || iniciadaEn,
+    etiqueta: metadatosUi.etiqueta || `Ronda ${payload.estado}`,
+    payload,
+  };
+
+  await ejecutarTransaccion(empresaId, ALMACEN_COLA, "readwrite", (tx) => {
+    tx.objectStore(ALMACEN_COLA).put(itemCola);
+  });
+
+  return itemCola;
+}
+
+/**
  * Encola un marcaje de ronda en `cola_pendientes` y lo registra en el historial local.
  * @param {string} empresaId
  * @param {object} entradaMarcaje - Campos de EntradaMarcajeRonda
@@ -310,6 +397,7 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
 
   const payload = {
     uuid_cliente: uuidCliente,
+    ejecucion_ronda_uuid_cliente: entradaMarcaje.ejecucion_ronda_uuid_cliente || null,
     turno_id: turnoIdNormalizado,
     instalacion_id: String(entradaMarcaje.instalacion_id),
     punto_control_id: String(entradaMarcaje.punto_control_id),
@@ -317,6 +405,11 @@ export async function encolarMarcaje(empresaId, entradaMarcaje, metadatosUi = {}
     latitud: entradaMarcaje.latitud ?? null,
     longitud: entradaMarcaje.longitud ?? null,
     precision_gps_metros: entradaMarcaje.precision_gps_metros ?? null,
+    segundos_desde_anterior:
+      entradaMarcaje.segundos_desde_anterior !== undefined &&
+      entradaMarcaje.segundos_desde_anterior !== null
+        ? Math.max(0, Number(entradaMarcaje.segundos_desde_anterior))
+        : null,
     capturado_sin_conexion: Boolean(entradaMarcaje.capturado_sin_conexion),
     observacion: String(entradaMarcaje.observacion || "").slice(0, 300),
     evidencia_base64: entradaMarcaje.evidencia_base64 || null,
@@ -383,6 +476,7 @@ export async function encolarNovedad(empresaId, entradaNovedad) {
 
   const payload = {
     uuid_cliente: uuidCliente,
+    ejecucion_ronda_uuid_cliente: entradaNovedad.ejecucion_ronda_uuid_cliente || null,
     turno_id: turnoIdNormalizado,
     instalacion_id: String(entradaNovedad.instalacion_id),
     registro_ronda_uuid_cliente: entradaNovedad.registro_ronda_uuid_cliente || null,
@@ -456,6 +550,7 @@ export async function listarPendientes(empresaId, opciones = {}) {
     String(a.registrado_en_dispositivo).localeCompare(String(b.registrado_en_dispositivo))
   );
 
+  const rondas = [];
   const marcajes = [];
   const novedades = [];
   const rechazados = [];
@@ -466,6 +561,8 @@ export async function listarPendientes(empresaId, opciones = {}) {
       if (soloPendientes) {
         continue;
       }
+    } else if (item.tipo === "RONDA") {
+      rondas.push(item);
     } else if (item.tipo === "MARCAJE") {
       marcajes.push(item);
     } else if (item.tipo === "NOVEDAD") {
@@ -474,10 +571,11 @@ export async function listarPendientes(empresaId, opciones = {}) {
   }
 
   return {
+    rondas,
     marcajes,
     novedades,
     rechazados,
-    totalPendientes: marcajes.length + novedades.length,
+    totalPendientes: rondas.length + marcajes.length + novedades.length,
   };
 }
 

@@ -7,7 +7,7 @@ from typing import Any
 from django.conf import settings
 from rest_framework import serializers
 
-from aplicaciones.rondas.models import NovedadRonda
+from aplicaciones.rondas.models import EjecucionRonda, NovedadRonda
 
 # Base64 expande ~4/3 el tamaño binario + margen mínimo para prefijo data URI
 MAX_LARGO_BASE64: int = int(settings.CENTRIQ_MAX_BYTES_EVIDENCIA * 4 / 3) + 128
@@ -32,10 +32,31 @@ class _MezclaEvidenciaValidacion:
         return attrs
 
 
+class EntradaEjecucionRondaSerializador(serializers.Serializer):
+    """Valida una ejecución de ronda (inicio, duración, estado y cierre) desde la PWA."""
+
+    uuid_cliente = serializers.UUIDField()
+    instalacion_id = serializers.UUIDField()
+    turno_id = serializers.UUIDField(required=False, allow_null=True)
+    estado = serializers.ChoiceField(
+        choices=EjecucionRonda.Estado.choices,
+        default=EjecucionRonda.Estado.EN_CURSO,
+    )
+    iniciada_en_dispositivo = serializers.DateTimeField()
+    finalizada_en_dispositivo = serializers.DateTimeField(required=False, allow_null=True)
+    duracion_segundos = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    puntos_esperados = serializers.IntegerField(required=False, default=0, min_value=0)
+    puntos_marcados = serializers.IntegerField(required=False, default=0, min_value=0)
+    observacion_cierre = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, default=""
+    )
+
+
 class EntradaMarcajeRondaSerializador(_MezclaEvidenciaValidacion, serializers.Serializer):
     """Valida un marcaje de ronda QR enviado en lote desde la PWA."""
 
     uuid_cliente = serializers.UUIDField()
+    ejecucion_ronda_uuid_cliente = serializers.UUIDField(required=False, allow_null=True)
     turno_id = serializers.UUIDField(required=False, allow_null=True)
     instalacion_id = serializers.UUIDField()
     punto_control_id = serializers.UUIDField()
@@ -57,6 +78,7 @@ class EntradaMarcajeRondaSerializador(_MezclaEvidenciaValidacion, serializers.Se
         allow_null=True,
     )
     precision_gps_metros = serializers.FloatField(required=False, allow_null=True, min_value=0.0)
+    segundos_desde_anterior = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     capturado_sin_conexion = serializers.BooleanField(default=True)
     observacion = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
     evidencia_base64 = serializers.CharField(
@@ -75,6 +97,7 @@ class EntradaNovedadRondaSerializador(_MezclaEvidenciaValidacion, serializers.Se
     """Valida una novedad operativa reportada en terreno desde la PWA."""
 
     uuid_cliente = serializers.UUIDField()
+    ejecucion_ronda_uuid_cliente = serializers.UUIDField(required=False, allow_null=True)
     turno_id = serializers.UUIDField(required=False, allow_null=True)
     instalacion_id = serializers.UUIDField()
     registro_ronda_uuid_cliente = serializers.UUIDField(required=False, allow_null=True)
@@ -117,12 +140,17 @@ class PeticionSincronizarMovilSerializador(serializers.Serializer):
 
     dispositivo_id = serializers.CharField(max_length=120)
     enviado_en_dispositivo = serializers.DateTimeField()
+    rondas = EntradaEjecucionRondaSerializador(many=True, default=list)
     marcajes = EntradaMarcajeRondaSerializador(many=True, default=list)
     novedades = EntradaNovedadRondaSerializador(many=True, default=list)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         max_items = settings.CENTRIQ_MAX_ITEMS_LOTE_SINCRONIZACION
-        total = len(attrs.get("marcajes", [])) + len(attrs.get("novedades", []))
+        total = (
+            len(attrs.get("rondas", []))
+            + len(attrs.get("marcajes", []))
+            + len(attrs.get("novedades", []))
+        )
         if total > max_items:
             raise serializers.ValidationError(
                 f"El lote excede el máximo permitido de {max_items} elementos por sincronización."

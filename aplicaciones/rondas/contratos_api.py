@@ -73,8 +73,22 @@ class RespuestaPrecargaMovil(TypedDict):
 # =============================================================================
 # 2. POST /api/v1/movil/sincronizar/
 # =============================================================================
+class EntradaEjecucionRonda(TypedDict):
+    uuid_cliente: str
+    instalacion_id: str
+    turno_id: NotRequired[str | None]
+    estado: NotRequired[Literal["EN_CURSO", "FINALIZADA", "INCOMPLETA"]]
+    iniciada_en_dispositivo: str
+    finalizada_en_dispositivo: NotRequired[str | None]
+    duracion_segundos: NotRequired[int | None]
+    puntos_esperados: NotRequired[int]
+    puntos_marcados: NotRequired[int]
+    observacion_cierre: NotRequired[str]
+
+
 class EntradaMarcajeRonda(TypedDict):
     uuid_cliente: str
+    ejecucion_ronda_uuid_cliente: NotRequired[str | None]
     turno_id: NotRequired[str | None]
     instalacion_id: str
     punto_control_id: str
@@ -82,6 +96,7 @@ class EntradaMarcajeRonda(TypedDict):
     latitud: NotRequired[float | None]
     longitud: NotRequired[float | None]
     precision_gps_metros: NotRequired[float | None]
+    segundos_desde_anterior: NotRequired[int | None]
     capturado_sin_conexion: NotRequired[bool]
     observacion: NotRequired[str]
     evidencia_base64: NotRequired[str | None]
@@ -91,6 +106,7 @@ class EntradaMarcajeRonda(TypedDict):
 
 class EntradaNovedadRonda(TypedDict):
     uuid_cliente: str
+    ejecucion_ronda_uuid_cliente: NotRequired[str | None]
     turno_id: NotRequired[str | None]
     instalacion_id: str
     registro_ronda_uuid_cliente: NotRequired[str | None]
@@ -108,13 +124,14 @@ class EntradaNovedadRonda(TypedDict):
 class PeticionSincronizarMovil(TypedDict):
     dispositivo_id: str
     enviado_en_dispositivo: str
+    rondas: NotRequired[list[EntradaEjecucionRonda]]
     marcajes: NotRequired[list[EntradaMarcajeRonda]]
     novedades: NotRequired[list[EntradaNovedadRonda]]
 
 
 class ResultadoItemSincronizado(TypedDict):
     uuid_cliente: str
-    estado: Literal["CREADO", "DUPLICADO_IDEMPOTENTE", "RECHAZADO"]
+    estado: Literal["CREADO", "ACTUALIZADO", "DUPLICADO_IDEMPOTENTE", "RECHAZADO"]
     id_servidor: str | None
     estado_validacion: str | None
     motivo_rechazo: str | None
@@ -123,5 +140,6 @@ class ResultadoItemSincronizado(TypedDict):
 class RespuestaSincronizarMovil(TypedDict):
     sincronizado_en_servidor: str
     resumen: dict[str, int]
+    rondas: list[ResultadoItemSincronizado]
     marcajes: list[ResultadoItemSincronizado]
     novedades: list[ResultadoItemSincronizado]

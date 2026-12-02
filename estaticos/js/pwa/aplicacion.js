@@ -11,12 +11,16 @@
 import {
   contarPendientes,
   descartarRechazado,
+  encolarEjecucionRonda,
   encolarMarcaje,
   encolarNovedad,
   generarUuidV4,
+  guardarRondaActiva,
   limpiarDatosLocales,
+  limpiarRondaActiva,
   listarHistorialLocal,
   listarPendientes,
+  obtenerRondaActiva,
   obtenerUltimaEmpresaActiva,
 } from "./base_datos_local.js";
 import { comprimirFotoEvidencia } from "./camara_evidencia.js";
@@ -46,10 +50,207 @@ const estadoApp = {
   ultimoMarcajeUuid: null,
   ultimoMarcajeInstalacionId: null,
   ultimoMarcajeTurnoId: null,
+  rondaActiva: null,
   sincronizando: false,
 };
 
 let lectorQr = null;
+let intervaloCronometro = null;
+
+function formatearCronometro(totalSegundos) {
+  const seg = Math.max(0, Math.floor(Number(totalSegundos || 0)));
+  const horas = Math.floor(seg / 3600);
+  const minutos = Math.floor((seg % 3600) / 60);
+  const segundos = seg % 60;
+  return `${String(horas).padStart(2, "0")}:${String(minutos).padStart(2, "0")}:${String(segundos).padStart(2, "0")}`;
+}
+
+function formatearTramoCorto(totalSegundos) {
+  const seg = Math.max(0, Math.floor(Number(totalSegundos || 0)));
+  const horas = Math.floor(seg / 3600);
+  const minutos = Math.floor((seg % 3600) / 60);
+  const segundos = seg % 60;
+  if (horas > 0) {
+    return `+${horas}h ${String(minutos).padStart(2, "0")}m ${String(segundos).padStart(2, "0")}s`;
+  }
+  return `+${String(minutos).padStart(2, "0")}m ${String(segundos).padStart(2, "0")}s`;
+}
+
+function actualizarCronometroUi() {
+  const banner = el("banner-ronda-activa");
+  const relojTotal = el("cronometro-total");
+  const relojTramo = el("cronometro-tramo");
+  const badgeProgreso = el("progreso-ronda-badge");
+  const bloqueProgreso = el("bloque-progreso-ronda");
+  const textoProgreso = el("texto-progreso-ronda");
+  const barraRelleno = el("barra-progreso-ronda-relleno");
+  const btnIniciar = el("btn-iniciar-ronda");
+  const btnEscanear = el("btn-ir-escanear");
+  const btnFinalizar = el("btn-finalizar-ronda");
+
+  const ronda = estadoApp.rondaActiva;
+  if (!ronda) {
+    if (banner) banner.hidden = true;
+    if (bloqueProgreso) bloqueProgreso.hidden = true;
+    if (btnIniciar) btnIniciar.hidden = false;
+    if (btnEscanear) btnEscanear.hidden = true;
+    if (btnFinalizar) btnFinalizar.hidden = true;
+    if (intervaloCronometro) {
+      clearInterval(intervaloCronometro);
+      intervaloCronometro = null;
+    }
+    return;
+  }
+
+  const ahoraMs = Date.now();
+  const inicioMs = new Date(ronda.iniciada_en_dispositivo).getTime();
+  const ultimoMs = new Date(ronda.ultimo_marcaje_en || ronda.iniciada_en_dispositivo).getTime();
+  const segTotal = Math.max(0, Math.floor((ahoraMs - inicioMs) / 1000));
+  const segTramo = Math.max(0, Math.floor((ahoraMs - ultimoMs) / 1000));
+
+  const marcadosSet = new Set((ronda.marcajes_ronda || []).map((m) => String(m.punto_control_id)));
+  const marcados = marcadosSet.size;
+  const esperados = Number(ronda.puntos_esperados || 0);
+  const porcentaje = esperados > 0 ? Math.min(100, Math.round((marcados / esperados) * 100)) : 0;
+
+  if (banner) banner.hidden = false;
+  if (relojTotal) relojTotal.textContent = formatearCronometro(segTotal);
+  if (relojTramo) relojTramo.textContent = `Desde último punto: ${formatearTramoCorto(segTramo)}`;
+  if (badgeProgreso) badgeProgreso.textContent = `${marcados} / ${esperados} pts`;
+  if (bloqueProgreso) bloqueProgreso.hidden = false;
+  if (textoProgreso) textoProgreso.textContent = `${marcados} / ${esperados} puntos (${porcentaje}%)`;
+  if (barraRelleno) barraRelleno.style.width = `${porcentaje}%`;
+  if (btnIniciar) btnIniciar.hidden = true;
+  if (btnEscanear) btnEscanear.hidden = false;
+  if (btnFinalizar) btnFinalizar.hidden = false;
+
+  if (!intervaloCronometro) {
+    intervaloCronometro = setInterval(actualizarCronometroUi, 1000);
+  }
+}
+
+async function manejarIniciarRonda(instalacionForzada = null) {
+  if (!estadoApp.empresaId) {
+    mostrarNotificacion("Primero actualiza la precarga para iniciar una ronda.", "alerta");
+    return null;
+  }
+  const empresa = estadoApp.precarga?.empresa;
+  if (empresa && empresa.permite_operacion === false) {
+    mostrarNotificacion(`Operación bloqueada: contrato ${empresa.estado_contrato}.`, "error");
+    return null;
+  }
+
+  const turno = obtenerTurnoActivo();
+  const instalacion = instalacionForzada || obtenerInstalacionActiva();
+  if (!instalacion) {
+    mostrarNotificacion("No hay una instalación activa disponible para iniciar ronda.", "error");
+    return null;
+  }
+
+  const ahoraIso = new Date().toISOString();
+  const puntosEsperados = Array.isArray(instalacion.puntos_control)
+    ? instalacion.puntos_control.length
+    : 0;
+
+  const nuevaRonda = {
+    uuid_cliente: generarUuidV4(),
+    instalacion_id: String(instalacion.id),
+    instalacion_nombre: instalacion.nombre,
+    turno_id: turno ? String(turno.id) : null,
+    iniciada_en_dispositivo: ahoraIso,
+    ultimo_marcaje_en: ahoraIso,
+    puntos_esperados: puntosEsperados,
+    marcajes_ronda: [],
+  };
+
+  estadoApp.rondaActiva = nuevaRonda;
+  await guardarRondaActiva(estadoApp.empresaId, nuevaRonda);
+  await encolarEjecucionRonda(
+    estadoApp.empresaId,
+    {
+      uuid_cliente: nuevaRonda.uuid_cliente,
+      instalacion_id: nuevaRonda.instalacion_id,
+      turno_id: nuevaRonda.turno_id,
+      estado: "EN_CURSO",
+      iniciada_en_dispositivo: nuevaRonda.iniciada_en_dispositivo,
+      puntos_esperados: puntosEsperados,
+      puntos_marcados: 0,
+    },
+    { etiqueta: `Ronda iniciada · ${instalacion.nombre}` }
+  );
+
+  actualizarCronometroUi();
+  await renderizarVistaRonda();
+  await actualizarIndicadorRedYPendientes();
+  mostrarNotificacion(`Ronda iniciada en ${instalacion.nombre}. Cronómetro en marcha.`, "exito");
+  return nuevaRonda;
+}
+
+async function manejarFinalizarRonda() {
+  const ronda = estadoApp.rondaActiva;
+  if (!estadoApp.empresaId || !ronda) {
+    return;
+  }
+
+  const marcadosSet = new Set((ronda.marcajes_ronda || []).map((m) => String(m.punto_control_id)));
+  const marcados = marcadosSet.size;
+  const esperados = Number(ronda.puntos_esperados || 0);
+  const faltantes = Math.max(0, esperados - marcados);
+
+  if (faltantes > 0) {
+    const confirmar = window.confirm(
+      `Aún faltan ${faltantes} punto(s) por marcar (${marcados}/${esperados}). ¿Deseas finalizar la ronda como incompleta?`
+    );
+    if (!confirmar) {
+      return;
+    }
+  } else {
+    const confirmar = window.confirm(
+      `Completaste los ${marcados} puntos de la ronda. ¿Confirmas finalizar la ronda?`
+    );
+    if (!confirmar) {
+      return;
+    }
+  }
+
+  const finIso = new Date().toISOString();
+  const duracionSeg = Math.max(
+    0,
+    Math.round((new Date(finIso).getTime() - new Date(ronda.iniciada_en_dispositivo).getTime()) / 1000)
+  );
+  const estadoFinal = faltantes === 0 && esperados > 0 ? "FINALIZADA" : "INCOMPLETA";
+
+  await encolarEjecucionRonda(
+    estadoApp.empresaId,
+    {
+      uuid_cliente: ronda.uuid_cliente,
+      instalacion_id: ronda.instalacion_id,
+      turno_id: ronda.turno_id,
+      estado: estadoFinal,
+      iniciada_en_dispositivo: ronda.iniciada_en_dispositivo,
+      finalizada_en_dispositivo: finIso,
+      duracion_segundos: duracionSeg,
+      puntos_esperados: esperados,
+      puntos_marcados: marcados,
+    },
+    { etiqueta: `Ronda ${estadoFinal} · ${ronda.instalacion_nombre}` }
+  );
+
+  await limpiarRondaActiva(estadoApp.empresaId);
+  estadoApp.rondaActiva = null;
+  actualizarCronometroUi();
+  await renderizarVistaRonda();
+  await actualizarIndicadorRedYPendientes();
+
+  mostrarNotificacion(
+    `Ronda ${estadoFinal === "FINALIZADA" ? "finalizada" : "cerrada incompleta"} en ${formatearCronometro(duracionSeg)} (${marcados}/${esperados} pts).`,
+    estadoFinal === "FINALIZADA" ? "exito" : "alerta"
+  );
+
+  if (navigator.onLine) {
+    await ejecutarSincronizacionManual(true);
+  }
+}
 
 /**
  * Atajo para obtener elementos por ID.
@@ -403,13 +604,27 @@ async function renderizarVistaRonda() {
     (a, b) => (a.orden_secuencial || 0) - (b.orden_secuencial || 0)
   );
 
+  const marcajesDeRondaActiva = new Map();
+  if (estadoApp.rondaActiva && String(estadoApp.rondaActiva.instalacion_id) === String(instalacion.id)) {
+    for (const mr of estadoApp.rondaActiva.marcajes_ronda || []) {
+      marcajesDeRondaActiva.set(String(mr.punto_control_id), mr);
+    }
+  }
+
   listaPuntos.innerHTML = puntosOrdenados
     .map((punto) => {
+      const enRondaActual = marcajesDeRondaActiva.get(String(punto.id));
       const ultimo = estadoPorPunto.get(String(punto.id));
       let insigniaEstado = '<span class="etiqueta etiqueta--neutro">Sin marcar</span>';
-      if (ultimo) {
+      let etiquetaTramo = "";
+      if (enRondaActual) {
+        insigniaEstado = `<span class="etiqueta etiqueta--exito">Marcado ${escaparHtml(formatearHoraCorta(enRondaActual.registrado_en_dispositivo))}</span>`;
+        if (enRondaActual.segundos_desde_anterior !== null && enRondaActual.segundos_desde_anterior !== undefined) {
+          etiquetaTramo = `<span class="etiqueta etiqueta--neutro">Tramo ${escaparHtml(formatearTramoCorto(enRondaActual.segundos_desde_anterior))}</span>`;
+        }
+      } else if (ultimo) {
         if (ultimo.estado_sincronizacion === "SINCRONIZADO") {
-          insigniaEstado = `<span class="etiqueta etiqueta--exito">Marcado ${escaparHtml(formatearHoraCorta(ultimo.registrado_en_dispositivo))}</span>`;
+          insigniaEstado = `<span class="etiqueta etiqueta--exito">Último ${escaparHtml(formatearHoraCorta(ultimo.registrado_en_dispositivo))}</span>`;
         } else if (ultimo.estado_sincronizacion === "RECHAZADO") {
           insigniaEstado = '<span class="etiqueta etiqueta--error">Rechazado</span>';
         } else {
@@ -432,6 +647,7 @@ async function renderizarVistaRonda() {
             <p class="texto-secundario">${escaparHtml(punto.ubicacion_detalle || punto.codigo_interno)}</p>
             <div class="fila-etiquetas">
               <span class="texto-micro">Código: ${escaparHtml(punto.codigo_interno)}</span>
+              ${etiquetaTramo}
               ${etiquetaFoto}
             </div>
           </div>
@@ -730,12 +946,32 @@ async function manejarGuardarMarcaje(evento) {
     precision_gps_metros: null,
   };
 
+  // Si no hay ronda iniciada para esta instalación, iniciar una automáticamente
+  if (
+    !estadoApp.rondaActiva ||
+    String(estadoApp.rondaActiva.instalacion_id) !== String(instalacion.id)
+  ) {
+    await manejarIniciarRonda(instalacion);
+  }
+
+  const ahoraIso = new Date().toISOString();
+  let segundosDesdeAnterior = null;
+  if (estadoApp.rondaActiva) {
+    const refIso =
+      estadoApp.rondaActiva.ultimo_marcaje_en || estadoApp.rondaActiva.iniciada_en_dispositivo;
+    segundosDesdeAnterior = Math.max(
+      0,
+      Math.round((new Date(ahoraIso).getTime() - new Date(refIso).getTime()) / 1000)
+    );
+  }
+
   const turnoIdMarcaje = turno ? turno.id : null;
   const uuidCliente = generarUuidV4();
   await encolarMarcaje(
     estadoApp.empresaId,
     {
       uuid_cliente: uuidCliente,
+      ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva?.uuid_cliente || null,
       turno_id: turnoIdMarcaje,
       instalacion_id: instalacion.id,
       punto_control_id: punto.id,
@@ -743,14 +979,29 @@ async function manejarGuardarMarcaje(evento) {
       latitud: gps.latitud,
       longitud: gps.longitud,
       precision_gps_metros: gps.precision_gps_metros,
+      segundos_desde_anterior: segundosDesdeAnterior,
       capturado_sin_conexion: !navigator.onLine,
       observacion,
       evidencia_base64: estadoApp.fotoMarcaje?.evidencia_base64 || null,
       evidencia_mime: estadoApp.fotoMarcaje?.evidencia_mime || null,
-      registrado_en_dispositivo: new Date().toISOString(),
+      registrado_en_dispositivo: ahoraIso,
     },
     { punto_nombre: punto.nombre }
   );
+
+  if (estadoApp.rondaActiva) {
+    estadoApp.rondaActiva.ultimo_marcaje_en = ahoraIso;
+    estadoApp.rondaActiva.marcajes_ronda = [
+      ...(estadoApp.rondaActiva.marcajes_ronda || []),
+      {
+        punto_control_id: String(punto.id),
+        registrado_en_dispositivo: ahoraIso,
+        segundos_desde_anterior: segundosDesdeAnterior,
+      },
+    ];
+    await guardarRondaActiva(estadoApp.empresaId, estadoApp.rondaActiva);
+    actualizarCronometroUi();
+  }
 
   estadoApp.ultimoMarcajeUuid = uuidCliente;
   estadoApp.ultimoMarcajeInstalacionId = String(instalacion.id);
@@ -832,6 +1083,7 @@ async function manejarGuardarNovedad(evento) {
 
   await encolarNovedad(estadoApp.empresaId, {
     uuid_cliente: generarUuidV4(),
+    ejecucion_ronda_uuid_cliente: estadoApp.rondaActiva?.uuid_cliente || null,
     turno_id: turnoIdNovedad,
     instalacion_id: instalacion.id,
     registro_ronda_uuid_cliente: registroRondaRelacionado,
@@ -926,7 +1178,12 @@ async function cargarPrecargaInicial(anunciar = false) {
     estadoApp.empresaId = resultado.empresaId;
     estadoApp.precarga = resultado.datos;
     estadoApp.actualizadoEn = resultado.actualizado_en;
+    estadoApp.rondaActiva = await obtenerRondaActiva(estadoApp.empresaId);
+    if (estadoApp.rondaActiva?.instalacion_id) {
+      estadoApp.instalacionSeleccionadaId = String(estadoApp.rondaActiva.instalacion_id);
+    }
 
+    actualizarCronometroUi();
     await renderizarVistaRonda();
     await actualizarIndicadorRedYPendientes();
 
@@ -1017,7 +1274,19 @@ function vincularEventosInterfaz() {
     });
   });
 
-  // Botón rápido "Escanear QR" desde vista Ronda
+  // Botones de ciclo de ronda (Iniciar / Escanear / Finalizar)
+  el("btn-iniciar-ronda")?.addEventListener("click", () => {
+    manejarIniciarRonda();
+  });
+
+  el("btn-finalizar-ronda")?.addEventListener("click", () => {
+    manejarFinalizarRonda();
+  });
+
+  el("btn-finalizar-ronda-top")?.addEventListener("click", () => {
+    manejarFinalizarRonda();
+  });
+
   el("btn-ir-escanear")?.addEventListener("click", () => {
     cambiarVista("escanear");
   });

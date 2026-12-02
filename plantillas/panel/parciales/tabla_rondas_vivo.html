@@ -1,3 +1,78 @@
+<!-- Resumen de Rondas Ejecutadas (con duración y tiempos entre puntos) -->
+{% if ejecuciones_ronda %}
+<div class="panel-tarjeta" style="margin-bottom: 1.25rem;">
+  <div class="panel-tarjeta__cabecera">
+    <h2 class="panel-tarjeta__titulo">Rondas ejecutadas</h2>
+    <span class="celda-secundaria">{{ ejecuciones_ronda|length }} ronda(s) reciente(s)</span>
+  </div>
+  <div class="tabla-contenedor">
+    <table class="tabla-centriq">
+      <thead>
+        <tr>
+          <th>Inicio / Fin</th>
+          <th>Instalación</th>
+          <th>Guardia</th>
+          <th>Duración total</th>
+          <th>Puntos y tiempos entre tramos</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ronda in ejecuciones_ronda %}
+        <tr>
+          <td>
+            <div class="celda-principal texto-mono">{{ ronda.iniciada_en_dispositivo|date:"d/m/Y H:i" }}</div>
+            <div class="celda-secundaria">
+              {% if ronda.finalizada_en_dispositivo %}
+                Fin: {{ ronda.finalizada_en_dispositivo|date:"H:i:s" }}
+              {% else %}
+                En desarrollo…
+              {% endif %}
+            </div>
+          </td>
+          <td>
+            <div class="celda-principal">{{ ronda.instalacion.nombre }}</div>
+            <div class="celda-secundaria texto-mono">{{ ronda.instalacion.codigo }}</div>
+          </td>
+          <td>
+            <div class="celda-principal">{{ ronda.guardia.get_full_name|default:ronda.guardia.username }}</div>
+            <div class="celda-secundaria">@{{ ronda.guardia.username }}</div>
+          </td>
+          <td>
+            <strong class="texto-mono">{{ ronda.duracion_legible }}</strong>
+          </td>
+          <td>
+            <div class="celda-principal" style="margin-bottom: 0.3rem;">
+              {{ ronda.puntos_marcados }} / {{ ronda.puntos_esperados }} puntos
+            </div>
+            <div class="lista-limites">
+              {% for m in ronda.marcajes.all %}
+              <span class="pildora-limite">
+                {{ m.punto_control.codigo_interno }}
+                <strong>{{ m.tiempo_tramo_legible }}</strong>
+              </span>
+              {% empty %}
+              <span class="celda-secundaria">Sin marcajes aún</span>
+              {% endfor %}
+            </div>
+          </td>
+          <td>
+            {% if ronda.estado == "FINALIZADA" %}
+              <span class="badge badge--ok"><span class="badge__punto"></span>Finalizada</span>
+            {% elif ronda.estado == "EN_CURSO" %}
+              <span class="badge badge--info"><span class="badge__punto"></span>En curso</span>
+            {% else %}
+              <span class="badge badge--alerta"><span class="badge__punto"></span>Incompleta</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <!-- Tabla de Marcajes QR en Vivo -->
 <div class="panel-tarjeta">
   <div class="panel-tarjeta__cabecera">
@@ -18,6 +93,7 @@
         <tr>
           <th>Hora marcaje</th>
           <th>Instalación y punto QR</th>
+          <th>Tramo</th>
           <th>Guardia</th>
           <th>Validación</th>
           <th>Conectividad</th>
@@ -43,6 +119,10 @@
               <span class="texto-mono">{{ registro.punto_control.codigo_interno }}</span>
               · {{ registro.punto_control.nombre }}
             </div>
+          </td>
+
+          <td>
+            <span class="texto-mono celda-principal">{{ registro.tiempo_tramo_legible }}</span>
           </td>
 
           <td>

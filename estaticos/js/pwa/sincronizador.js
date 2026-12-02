@@ -221,6 +221,7 @@ export async function sincronizarPendientes(empresaId) {
     const cuerpoPeticion = {
       dispositivo_id: obtenerOGenerarDispositivoId(),
       enviado_en_dispositivo: new Date().toISOString(),
+      rondas: (cola.rondas || []).map((item) => item.payload),
       marcajes: cola.marcajes.map((item) => item.payload),
       novedades: cola.novedades.map((item) => item.payload),
     };
@@ -246,6 +247,9 @@ export async function sincronizarPendientes(empresaId) {
     }
 
     const datosRespuesta = await respuesta.json();
+    const resultadosRondas = Array.isArray(datosRespuesta.rondas)
+      ? datosRespuesta.rondas
+      : [];
     const resultadosMarcajes = Array.isArray(datosRespuesta.marcajes)
       ? datosRespuesta.marcajes
       : [];
@@ -253,7 +257,7 @@ export async function sincronizarPendientes(empresaId) {
       ? datosRespuesta.novedades
       : [];
 
-    const todosResultados = [...resultadosMarcajes, ...resultadosNovedades];
+    const todosResultados = [...resultadosRondas, ...resultadosMarcajes, ...resultadosNovedades];
     const uuidsConfirmados = [];
     let creados = 0;
     let duplicados = 0;
@@ -264,7 +268,7 @@ export async function sincronizarPendientes(empresaId) {
       if (!uuid) {
         continue;
       }
-      if (resultado.estado === "CREADO") {
+      if (resultado.estado === "CREADO" || resultado.estado === "ACTUALIZADO") {
         uuidsConfirmados.push(uuid);
         creados += 1;
       } else if (resultado.estado === "DUPLICADO_IDEMPOTENTE") {

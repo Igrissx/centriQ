@@ -3,7 +3,25 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from aplicaciones.rondas.models import NovedadRonda, RegistroRonda
+from aplicaciones.rondas.models import EjecucionRonda, NovedadRonda, RegistroRonda
+
+
+@admin.register(EjecucionRonda)
+class EjecucionRondaAdmin(admin.ModelAdmin):
+    list_display = (
+        "instalacion",
+        "guardia",
+        "empresa",
+        "estado",
+        "puntos_marcados",
+        "puntos_esperados",
+        "duracion_segundos",
+        "iniciada_en_dispositivo",
+        "finalizada_en_dispositivo",
+    )
+    list_filter = ("estado", "empresa", "instalacion")
+    search_fields = ("uuid_cliente", "guardia__username", "instalacion__nombre")
+    readonly_fields = ("sincronizado_en_servidor",)
 
 
 @admin.register(RegistroRonda)

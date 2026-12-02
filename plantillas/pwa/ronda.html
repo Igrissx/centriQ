@@ -74,11 +74,26 @@
     <!-- Banner de estado de contrato SaaS (Suspendido / Vencido / Por vencer) -->
     <div id="banner-contrato" class="banner-alerta" role="alert" hidden></div>
 
+    <!-- Banner permanente de cronómetro cuando hay una ronda en curso -->
+    <section id="banner-ronda-activa" class="banner-ronda-activa" aria-live="off" hidden>
+      <div class="banner-ronda-activa__izq">
+        <span class="banner-ronda-activa__etiqueta">Ronda en curso</span>
+        <strong id="cronometro-total" class="banner-ronda-activa__reloj">00:00:00</strong>
+        <span id="cronometro-tramo" class="banner-ronda-activa__tramo">Tramo actual: +00:00</span>
+      </div>
+      <div class="banner-ronda-activa__der">
+        <span id="progreso-ronda-badge" class="etiqueta etiqueta--exito">0 / 0 pts</span>
+        <button type="button" id="btn-finalizar-ronda-top" class="btn btn--peligro btn--chico">
+          Finalizar
+        </button>
+      </div>
+    </section>
+
     <!-- VISTA 1: TURNO ACTIVO Y PUNTOS DE CONTROL -->
     <section data-panel="ronda" aria-label="Turno y puntos de control">
       <div class="tarjeta">
         <div class="fila-espaciada">
-          <h2 class="tarjeta__titulo" style="margin-bottom: 0;">Turno Activo</h2>
+          <h2 class="tarjeta__titulo" style="margin-bottom: 0;">Ronda e Instalación</h2>
           <button
             type="button"
             id="btn-actualizar-precarga"
@@ -97,13 +112,40 @@
 
         <div id="info-instalacion"></div>
 
-        <div style="margin-top: 14px;">
+        <!-- Barra de progreso de la ronda en curso -->
+        <div id="bloque-progreso-ronda" class="bloque-progreso-ronda" hidden>
+          <div class="fila-espaciada">
+            <span class="texto-micro">Progreso de puntos marcados</span>
+            <strong id="texto-progreso-ronda" class="texto-micro">0 / 0</strong>
+          </div>
+          <div class="barra-progreso-ronda" aria-hidden="true">
+            <div id="barra-progreso-ronda-relleno" class="barra-progreso-ronda__relleno" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <div class="acciones-ronda-principal" style="margin-top: 14px;">
+          <button
+            type="button"
+            id="btn-iniciar-ronda"
+            class="btn btn--primario btn--ancho"
+          >
+            ▶ Iniciar ronda
+          </button>
           <button
             type="button"
             id="btn-ir-escanear"
             class="btn btn--primario btn--ancho"
+            hidden
           >
             Escanear Punto QR
+          </button>
+          <button
+            type="button"
+            id="btn-finalizar-ronda"
+            class="btn btn--peligro btn--ancho"
+            hidden
+          >
+            ■ Finalizar ronda
           </button>
         </div>
       </div>

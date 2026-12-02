@@ -1,4 +1,4 @@
-"""Modelos de alto tráfico para marcajes de rondas QR y novedades en terreno."""
+"""Modelos de alto tráfico para ejecuciones de rondas, marcajes QR y novedades en terreno."""
 from __future__ import annotations
 
 import uuid
@@ -23,8 +23,133 @@ def ruta_evidencia_empresa(instancia: ModeloBaseEmpresa, nombre_archivo: str) ->
     )
 
 
+class EjecucionRonda(ModeloBaseEmpresa):
+    """Recorrido completo iniciado y finalizado por un guardia que agrupa sus marcajes QR."""
+
+    class Estado(models.TextChoices):
+        EN_CURSO = "EN_CURSO", "En curso"
+        FINALIZADA = "FINALIZADA", "Finalizada"
+        INCOMPLETA = "INCOMPLETA", "Incompleta"
+
+    uuid_cliente = models.UUIDField(
+        verbose_name="UUID de ronda generado en dispositivo",
+        help_text="Identificador UUIDv4 generado por la PWA al presionar Iniciar ronda.",
+    )
+    instalacion = models.ForeignKey(
+        "operaciones.Instalacion",
+        on_delete=models.PROTECT,
+        related_name="ejecuciones_ronda",
+        verbose_name="Instalación",
+    )
+    turno = models.ForeignKey(
+        "operaciones.Turno",
+        on_delete=models.PROTECT,
+        related_name="ejecuciones_ronda",
+        null=True,
+        blank=True,
+        verbose_name="Turno",
+    )
+    guardia = models.ForeignKey(
+        "cuentas.Usuario",
+        on_delete=models.PROTECT,
+        related_name="ejecuciones_ronda",
+        verbose_name="Guardia",
+    )
+    estado = models.CharField(
+        max_length=16,
+        choices=Estado.choices,
+        default=Estado.EN_CURSO,
+        db_index=True,
+        verbose_name="Estado de la ronda",
+    )
+    iniciada_en_dispositivo = models.DateTimeField(
+        verbose_name="Iniciada en dispositivo",
+    )
+    finalizada_en_dispositivo = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Finalizada en dispositivo",
+    )
+    duracion_segundos = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Duración total (segundos)",
+    )
+    puntos_esperados = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name="Puntos esperados en instalación",
+    )
+    puntos_marcados = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name="Puntos marcados en esta ronda",
+    )
+    observacion_cierre = models.CharField(
+        max_length=300,
+        blank=True,
+        default="",
+        verbose_name="Observación al finalizar",
+    )
+    sincronizado_en_servidor = models.DateTimeField(
+        default=timezone.now,
+        verbose_name="Sincronizado en servidor",
+    )
+
+    class Meta:
+        db_table = "rondas_ejecucion_ronda"
+        verbose_name = "Ejecución de Ronda"
+        verbose_name_plural = "Ejecuciones de Rondas"
+        ordering = ["-iniciada_en_dispositivo"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["empresa", "uuid_cliente"],
+                name="uq_ejec_ronda_emp_uuid_cliente",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["empresa", "-iniciada_en_dispositivo"],
+                name="idx_ejr_emp_ini_disp",
+            ),
+            models.Index(
+                fields=["empresa", "instalacion", "estado"],
+                name="idx_ejr_emp_inst_est",
+            ),
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        for campo, obj in {
+            "instalacion": self.instalacion,
+            "turno": self.turno,
+            "guardia": self.guardia,
+        }.items():
+            if obj is not None and self.empresa_id and obj.empresa_id != self.empresa_id:
+                raise ValidationError(
+                    {campo: f"El campo '{campo}' debe pertenecer a la misma empresa de la ronda."}
+                )
+        if self.instalacion_id and self.turno_id and self.turno.instalacion_id != self.instalacion_id:
+            raise ValidationError(
+                {"turno": "El turno debe corresponder a la misma instalación de la ronda."}
+            )
+
+    @property
+    def duracion_legible(self) -> str:
+        """Formatea ``duracion_segundos`` en formato legible ``HH:MM:SS`` o ``MMm SSs``."""
+        if self.duracion_segundos is None:
+            return "En curso"
+        total = int(self.duracion_segundos)
+        horas, resto = divmod(total, 3600)
+        minutos, segundos = divmod(resto, 60)
+        if horas > 0:
+            return f"{horas}h {minutos:02d}m {segundos:02d}s"
+        return f"{minutos}m {segundos:02d}s"
+
+    def __str__(self) -> str:
+        return f"Ronda {self.instalacion.codigo} — {self.guardia.username} ({self.get_estado_display()})"
+
+
 class RegistroRonda(ModeloBaseEmpresa):
-    """Marcaje individual de un punto de control QR con soporte Offline-First idempotente."""
+    """Marcaje individual de un punto de control QR perteneciente a una ronda."""
 
     class EstadoValidacion(models.TextChoices):
         VALIDO = "VALIDO", "Válido"
@@ -35,6 +160,14 @@ class RegistroRonda(ModeloBaseEmpresa):
     uuid_cliente = models.UUIDField(
         verbose_name="UUID generado en dispositivo",
         help_text="Identificador UUIDv4 generado por la PWA para garantizar idempotencia.",
+    )
+    ejecucion_ronda = models.ForeignKey(
+        EjecucionRonda,
+        on_delete=models.PROTECT,
+        related_name="marcajes",
+        null=True,
+        blank=True,
+        verbose_name="Ronda",
     )
     turno = models.ForeignKey(
         "operaciones.Turno",
@@ -84,6 +217,12 @@ class RegistroRonda(ModeloBaseEmpresa):
         null=True,
         blank=True,
         verbose_name="Precisión GPS (metros)",
+    )
+    segundos_desde_anterior = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Tiempo desde punto anterior (segundos)",
+        help_text="Segundos transcurridos desde el inicio de ronda o desde el punto anterior.",
     )
     capturado_sin_conexion = models.BooleanField(
         default=False,
@@ -139,6 +278,10 @@ class RegistroRonda(ModeloBaseEmpresa):
                 name="idx_ron_emp_tur_pto",
             ),
             models.Index(
+                fields=["empresa", "ejecucion_ronda", "registrado_en_dispositivo"],
+                name="idx_ron_emp_ejr_reg",
+            ),
+            models.Index(
                 fields=["empresa", "instalacion", "-registrado_en_dispositivo"],
                 name="idx_ron_emp_inst_reg",
             ),
@@ -148,9 +291,22 @@ class RegistroRonda(ModeloBaseEmpresa):
             ),
         ]
 
+    @property
+    def tiempo_tramo_legible(self) -> str:
+        """Formatea ``segundos_desde_anterior`` como ``+2m 15s``."""
+        if self.segundos_desde_anterior is None:
+            return "—"
+        total = int(self.segundos_desde_anterior)
+        horas, resto = divmod(total, 3600)
+        minutos, segundos = divmod(resto, 60)
+        if horas > 0:
+            return f"+{horas}h {minutos:02d}m {segundos:02d}s"
+        return f"+{minutos}m {segundos:02d}s"
+
     def clean(self) -> None:
         super().clean()
         relaciones = {
+            "ejecucion_ronda": self.ejecucion_ronda,
             "turno": self.turno,
             "instalacion": self.instalacion,
             "punto_control": self.punto_control,
@@ -169,13 +325,21 @@ class RegistroRonda(ModeloBaseEmpresa):
             raise ValidationError(
                 {"turno": "El turno debe corresponder a la misma instalación del marcaje."}
             )
+        if (
+            self.instalacion_id
+            and self.ejecucion_ronda_id
+            and self.ejecucion_ronda.instalacion_id != self.instalacion_id
+        ):
+            raise ValidationError(
+                {"ejecucion_ronda": "La ronda debe corresponder a la misma instalación del marcaje."}
+            )
 
     def __str__(self) -> str:
         return f"Ronda {self.punto_control.codigo_interno} — {self.registrado_en_dispositivo:%Y-%m-%d %H:%M}"
 
 
 class NovedadRonda(ModeloBaseEmpresa):
-    """Incidente o novedad operativa reportada por un guardia durante su turno."""
+    """Incidente o novedad operativa reportada por un guardia durante su ronda o turno."""
 
     class Severidad(models.TextChoices):
         BAJA = "BAJA", "Baja"
@@ -190,6 +354,14 @@ class NovedadRonda(ModeloBaseEmpresa):
 
     uuid_cliente = models.UUIDField(
         verbose_name="UUID generado en dispositivo",
+    )
+    ejecucion_ronda = models.ForeignKey(
+        EjecucionRonda,
+        on_delete=models.SET_NULL,
+        related_name="novedades",
+        null=True,
+        blank=True,
+        verbose_name="Ronda",
     )
     turno = models.ForeignKey(
         "operaciones.Turno",
@@ -302,6 +474,7 @@ class NovedadRonda(ModeloBaseEmpresa):
     def clean(self) -> None:
         super().clean()
         relaciones = {
+            "ejecucion_ronda": self.ejecucion_ronda,
             "turno": self.turno,
             "instalacion": self.instalacion,
             "guardia": self.guardia,
@@ -317,17 +490,13 @@ class NovedadRonda(ModeloBaseEmpresa):
                 {"turno": "El turno debe corresponder a la misma instalación de la novedad."}
             )
         if self.registro_ronda_id:
-            if self.instalacion_id and self.registro_ronda.instalacion_id != self.instalacion_id:
-                raise ValidationError(
-                    {"registro_ronda": "El registro de ronda asociado debe pertenecer a la misma instalación."}
-                )
             if self.turno_id is not None and self.registro_ronda.turno_id != self.turno_id:
                 raise ValidationError(
                     {"registro_ronda": "El registro de ronda asociado debe pertenecer al mismo turno."}
                 )
-            if self.turno_id is None and self.registro_ronda.turno_id is not None:
+            if self.instalacion_id and self.registro_ronda.instalacion_id != self.instalacion_id:
                 raise ValidationError(
-                    {"registro_ronda": "Una novedad sin turno no puede asociarse a un marcaje de turno."}
+                    {"registro_ronda": "El registro de ronda asociado debe pertenecer a la misma instalación."}
                 )
 
     def __str__(self) -> str:
