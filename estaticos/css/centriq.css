@@ -2970,6 +2970,65 @@ dialog.modal-centriq--ancho {
   height: 32px;
 }
 
+/* Vista plana y compacta de evidencias/novedades (sin cards anidadas ni fotos gigantes) */
+.detalle-evidencia-plana {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.detalle-novedades-planas {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.novedad-fila-plana {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.novedad-fila-plana + .novedad-fila-plana {
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--borde-sutil);
+}
+
+.novedad-fila-plana__texto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.evidencia-medios-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.audio-inline-compacto {
+  width: 220px;
+  max-width: 100%;
+  height: 32px;
+  display: block;
+}
+
+.tabla-novedades-compacta td {
+  vertical-align: middle;
+}
+
+.novedad-celda-hora {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
 @media print {
   .galeria-novedad__grid {
     break-inside: avoid;
