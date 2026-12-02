@@ -1101,11 +1101,13 @@ def obtener_rondas_en_vivo(
 
     ejecuciones_ronda = list(ejecuciones_qs[:50])
     registros = list(registros_qs[:limite])
+    registros_sin_ronda = [r for r in registros if r.ejecucion_ronda_id is None]
     novedades = list(novedades_qs[:limite])
 
     return {
         "ejecuciones_ronda": ejecuciones_ronda,
         "registros": registros,
+        "registros_sin_ronda": registros_sin_ronda,
         "novedades": novedades,
         "resumen": {
             "total_registros": len(registros),

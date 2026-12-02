@@ -2123,3 +2123,79 @@ dialog.modal-centriq--ancho {
 .btn-quitar-fila:hover {
   background: rgba(239, 68, 68, 0.2);
 }
+
+/* ============================================================================
+   Acordeón de Rondas Ejecutadas — Panel de Supervisión en Vivo
+   ============================================================================ */
+.lista-rondas-acordeon {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.ronda-acordeon {
+  border: 1px solid var(--borde-claro, #E2E8F0);
+  border-radius: var(--cq-radius, 10px);
+  background: #FFFFFF;
+  overflow: hidden;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ronda-acordeon[open] {
+  border-color: rgba(0, 184, 148, 0.45);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+.ronda-acordeon__resumen {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.95rem 1.15rem;
+  background: var(--cq-gris-tecnico, #F8FAFC);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ronda-acordeon__resumen::-webkit-details-marker {
+  display: none;
+}
+
+.ronda-acordeon__principal {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.ronda-acordeon__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 6px;
+  background: rgba(15, 41, 58, 0.08);
+  color: var(--cq-azul-boveda, #0F293A);
+  font-size: 0.8rem;
+  transition: transform 160ms ease;
+}
+
+.ronda-acordeon[open] .ronda-acordeon__chevron {
+  transform: rotate(90deg);
+  background: rgba(0, 184, 148, 0.16);
+  color: #0F766E;
+}
+
+.ronda-acordeon__metricas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ronda-acordeon__detalle {
+  border-top: 1px solid var(--borde-claro, #E2E8F0);
+  background: #FFFFFF;
+}

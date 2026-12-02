@@ -1,82 +1,7 @@
-<!-- Resumen de Rondas Ejecutadas (con duración y tiempos entre puntos) -->
-{% if ejecuciones_ronda %}
-<div class="panel-tarjeta" style="margin-bottom: 1.25rem;">
-  <div class="panel-tarjeta__cabecera">
-    <h2 class="panel-tarjeta__titulo">Rondas ejecutadas</h2>
-    <span class="celda-secundaria">{{ ejecuciones_ronda|length }} ronda(s) reciente(s)</span>
-  </div>
-  <div class="tabla-contenedor">
-    <table class="tabla-centriq">
-      <thead>
-        <tr>
-          <th>Inicio / Fin</th>
-          <th>Instalación</th>
-          <th>Guardia</th>
-          <th>Duración total</th>
-          <th>Puntos y tiempos entre tramos</th>
-          <th>Estado</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for ronda in ejecuciones_ronda %}
-        <tr>
-          <td>
-            <div class="celda-principal texto-mono">{{ ronda.iniciada_en_dispositivo|date:"d/m/Y H:i" }}</div>
-            <div class="celda-secundaria">
-              {% if ronda.finalizada_en_dispositivo %}
-                Fin: {{ ronda.finalizada_en_dispositivo|date:"H:i:s" }}
-              {% else %}
-                En desarrollo…
-              {% endif %}
-            </div>
-          </td>
-          <td>
-            <div class="celda-principal">{{ ronda.instalacion.nombre }}</div>
-            <div class="celda-secundaria texto-mono">{{ ronda.instalacion.codigo }}</div>
-          </td>
-          <td>
-            <div class="celda-principal">{{ ronda.guardia.get_full_name|default:ronda.guardia.username }}</div>
-            <div class="celda-secundaria">@{{ ronda.guardia.username }}</div>
-          </td>
-          <td>
-            <strong class="texto-mono">{{ ronda.duracion_legible }}</strong>
-          </td>
-          <td>
-            <div class="celda-principal" style="margin-bottom: 0.3rem;">
-              {{ ronda.puntos_marcados }} / {{ ronda.puntos_esperados }} puntos
-            </div>
-            <div class="lista-limites">
-              {% for m in ronda.marcajes.all %}
-              <span class="pildora-limite">
-                {{ m.punto_control.codigo_interno }}
-                <strong>{{ m.tiempo_tramo_legible }}</strong>
-              </span>
-              {% empty %}
-              <span class="celda-secundaria">Sin marcajes aún</span>
-              {% endfor %}
-            </div>
-          </td>
-          <td>
-            {% if ronda.estado == "FINALIZADA" %}
-              <span class="badge badge--ok"><span class="badge__punto"></span>Finalizada</span>
-            {% elif ronda.estado == "EN_CURSO" %}
-              <span class="badge badge--info"><span class="badge__punto"></span>En curso</span>
-            {% else %}
-              <span class="badge badge--alerta"><span class="badge__punto"></span>Incompleta</span>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
-
-<!-- Tabla de Marcajes QR en Vivo -->
+<!-- Rondas Ejecutadas Agrupadas (con duración, progreso y detalle desplegable de puntos) -->
 <div class="panel-tarjeta">
   <div class="panel-tarjeta__cabecera">
-    <h2 class="panel-tarjeta__titulo">Marcajes de rondas recientes</h2>
+    <h2 class="panel-tarjeta__titulo">Rondas ejecutadas</h2>
     <span class="celda-secundaria">
       {% if actualizado_en %}
         Última lectura: {{ actualizado_en|date:"H:i:s" }}
@@ -86,134 +11,264 @@
     </span>
   </div>
 
-  {% if registros %}
-  <div class="tabla-contenedor">
-    <table class="tabla-centriq">
-      <thead>
-        <tr>
-          <th>Hora marcaje</th>
-          <th>Instalación y punto QR</th>
-          <th>Tramo</th>
-          <th>Guardia</th>
-          <th>Validación</th>
-          <th>Conectividad</th>
-          <th>Ubicación GPS</th>
-          <th>Evidencia / Obs.</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for registro in registros %}
-        <tr>
-          <td>
-            <div class="celda-principal texto-mono">
-              {{ registro.registrado_en_dispositivo|date:"d/m/Y H:i" }}
+  <div class="panel-tarjeta__cuerpo lista-rondas-acordeon">
+    {% if ejecuciones_ronda %}
+      {% for ronda in ejecuciones_ronda %}
+      <details class="ronda-acordeon" {% if forloop.first %}open{% endif %}>
+        <summary class="ronda-acordeon__resumen">
+          <div class="ronda-acordeon__principal">
+            <span class="ronda-acordeon__chevron" aria-hidden="true">▸</span>
+            <div>
+              <div class="celda-principal">
+                {{ ronda.instalacion.nombre }}
+                <span class="texto-mono celda-secundaria" style="margin-left: 0.35rem;">({{ ronda.instalacion.codigo }})</span>
+              </div>
+              <div class="celda-secundaria">
+                {{ ronda.guardia.get_full_name|default:ronda.guardia.username }}
+                · Inicio {{ ronda.iniciada_en_dispositivo|date:"d/m/Y H:i" }}
+                {% if ronda.finalizada_en_dispositivo %}
+                  → Fin {{ ronda.finalizada_en_dispositivo|date:"H:i:s" }}
+                {% endif %}
+              </div>
             </div>
-            <div class="celda-secundaria">
-              Sinc: {{ registro.sincronizado_en_servidor|date:"H:i:s" }}
-            </div>
-          </td>
+          </div>
 
-          <td>
-            <div class="celda-principal">{{ registro.instalacion.nombre }}</div>
-            <div class="celda-secundaria">
-              <span class="texto-mono">{{ registro.punto_control.codigo_interno }}</span>
-              · {{ registro.punto_control.nombre }}
-            </div>
-          </td>
-
-          <td>
-            <span class="texto-mono celda-principal">{{ registro.tiempo_tramo_legible }}</span>
-          </td>
-
-          <td>
-            <div class="celda-principal">
-              {{ registro.guardia.get_full_name|default:registro.guardia.username }}
-            </div>
-            <div class="celda-secundaria">@{{ registro.guardia.username }}</div>
-          </td>
-
-          <td>
-            {% if registro.estado_validacion == "VALIDO" %}
-              <span class="badge badge--ok"><span class="badge__punto"></span>Válido</span>
-            {% elif registro.estado_validacion == "ATRASADO" %}
-              <span class="badge badge--alerta"><span class="badge__punto"></span>Atrasado</span>
-            {% elif registro.estado_validacion == "FUERA_GEOCERCA" %}
-              <span class="badge badge--critico"><span class="badge__punto"></span>Fuera de geocerca</span>
-            {% elif registro.estado_validacion == "QR_INVALIDO" %}
-              <span class="badge badge--critico"><span class="badge__punto"></span>QR inválido</span>
+          <div class="ronda-acordeon__metricas">
+            <span class="pildora-limite" title="Duración total de la ronda">
+              Duración: <strong class="texto-mono">{{ ronda.duracion_legible }}</strong>
+            </span>
+            <span class="pildora-limite" title="Puntos marcados sobre esperados">
+              Puntos: <strong class="texto-mono">{{ ronda.puntos_marcados }} / {{ ronda.puntos_esperados }}</strong>
+            </span>
+            {% if ronda.estado == "FINALIZADA" %}
+              <span class="badge badge--ok"><span class="badge__punto"></span>Finalizada</span>
+            {% elif ronda.estado == "EN_CURSO" %}
+              <span class="badge badge--info"><span class="badge__punto"></span>En curso</span>
             {% else %}
-              <span class="badge badge--neutro">{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
+              <span class="badge badge--alerta"><span class="badge__punto"></span>Incompleta</span>
             {% endif %}
-          </td>
+          </div>
+        </summary>
 
-          <td>
-            {% if registro.capturado_sin_conexion %}
-              <span class="badge badge--alerta" title="Capturado en modo Offline-First y sincronizado al recuperar señal">
-                <span class="badge__punto"></span>Offline
-              </span>
-            {% else %}
-              <span class="badge badge--ok">
-                <span class="badge__punto"></span>En línea
-              </span>
-            {% endif %}
-          </td>
+        <div class="ronda-acordeon__detalle">
+          {% with marcajes_ronda=ronda.marcajes.all %}
+          {% if marcajes_ronda %}
+          <div class="tabla-contenedor">
+            <table class="tabla-centriq">
+              <thead>
+                <tr>
+                  <th>Hora marcaje</th>
+                  <th>Punto QR</th>
+                  <th>Tramo</th>
+                  <th>Validación</th>
+                  <th>Conectividad</th>
+                  <th>Ubicación GPS</th>
+                  <th>Evidencia / Obs.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for registro in marcajes_ronda %}
+                <tr>
+                  <td>
+                    <div class="celda-principal texto-mono">
+                      {{ registro.registrado_en_dispositivo|date:"H:i:s" }}
+                    </div>
+                    <div class="celda-secundaria">
+                      Sinc: {{ registro.sincronizado_en_servidor|date:"H:i:s" }}
+                    </div>
+                  </td>
+                  <td>
+                    <div class="celda-principal texto-mono">{{ registro.punto_control.codigo_interno }}</div>
+                    <div class="celda-secundaria">{{ registro.punto_control.nombre }}</div>
+                  </td>
+                  <td>
+                    <span class="pildora-limite texto-mono"><strong>{{ registro.tiempo_tramo_legible }}</strong></span>
+                  </td>
+                  <td>
+                    {% if registro.estado_validacion == "VALIDO" %}
+                      <span class="badge badge--ok"><span class="badge__punto"></span>Válido</span>
+                    {% elif registro.estado_validacion == "ATRASADO" %}
+                      <span class="badge badge--alerta"><span class="badge__punto"></span>Atrasado</span>
+                    {% elif registro.estado_validacion == "FUERA_GEOCERCA" %}
+                      <span class="badge badge--critico"><span class="badge__punto"></span>Fuera de geocerca</span>
+                    {% elif registro.estado_validacion == "QR_INVALIDO" %}
+                      <span class="badge badge--critico"><span class="badge__punto"></span>QR inválido</span>
+                    {% else %}
+                      <span class="badge badge--neutro">{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if registro.capturado_sin_conexion %}
+                      <span class="badge badge--alerta"><span class="badge__punto"></span>Offline</span>
+                    {% else %}
+                      <span class="badge badge--ok"><span class="badge__punto"></span>En línea</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if registro.latitud is not None and registro.longitud is not None %}
+                      <a
+                        href="https://www.google.com/maps?q={{ registro.latitud }},{{ registro.longitud }}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="enlace-gps"
+                      >
+                        {{ registro.latitud }}, {{ registro.longitud }}
+                      </a>
+                      {% if registro.precision_gps_metros %}
+                      <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
+                      {% endif %}
+                    {% else %}
+                      <span class="celda-secundaria">Sin GPS</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <div style="display: flex; align-items: center; gap: 0.6rem;">
+                      {% if registro.evidencia_fotografica %}
+                      <img
+                        src="{{ registro.evidencia_fotografica.url }}"
+                        alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
+                        class="miniatura-evidencia"
+                        data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
+                        data-evidencia-titulo="Evidencia — {{ registro.punto_control.nombre }}"
+                        data-evidencia-detalle="{{ registro.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+                      >
+                      {% endif %}
+                      {% if registro.observacion %}
+                        <span class="celda-secundaria" style="max-width: 200px;">{{ registro.observacion }}</span>
+                      {% elif not registro.evidencia_fotografica %}
+                        <span class="celda-secundaria">—</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="celda-secundaria" style="padding: 1rem 1.25rem;">
+            Ronda iniciada sin puntos marcados todavía.
+          </p>
+          {% endif %}
+          {% endwith %}
+        </div>
+      </details>
+      {% endfor %}
+    {% endif %}
 
-          <td>
-            {% if registro.latitud is not None and registro.longitud is not None %}
-              <a
-                href="https://www.google.com/maps?q={{ registro.latitud }},{{ registro.longitud }}"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="enlace-gps"
-                title="Abrir coordenadas en mapa"
-              >
-                {{ registro.latitud }}, {{ registro.longitud }}
-              </a>
-              {% if registro.precision_gps_metros %}
-              <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
-              {% endif %}
-            {% else %}
-              <span class="celda-secundaria">Sin GPS</span>
-            {% endif %}
-          </td>
+    {% if registros_sin_ronda %}
+    <details class="ronda-acordeon" {% if not ejecuciones_ronda %}open{% endif %}>
+      <summary class="ronda-acordeon__resumen">
+        <div class="ronda-acordeon__principal">
+          <span class="ronda-acordeon__chevron" aria-hidden="true">▸</span>
+          <div>
+            <div class="celda-principal">Marcajes anteriores sin ronda agrupada</div>
+            <div class="celda-secundaria">Registros individuales capturados antes de activar inicio/fin de ronda</div>
+          </div>
+        </div>
+        <div class="ronda-acordeon__metricas">
+          <span class="badge badge--neutro">{{ registros_sin_ronda|length }} marcaje(s)</span>
+        </div>
+      </summary>
+      <div class="ronda-acordeon__detalle">
+        <div class="tabla-contenedor">
+          <table class="tabla-centriq">
+            <thead>
+              <tr>
+                <th>Hora marcaje</th>
+                <th>Instalación y punto QR</th>
+                <th>Guardia</th>
+                <th>Validación</th>
+                <th>Conectividad</th>
+                <th>Ubicación GPS</th>
+                <th>Evidencia / Obs.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for registro in registros_sin_ronda %}
+              <tr>
+                <td>
+                  <div class="celda-principal texto-mono">{{ registro.registrado_en_dispositivo|date:"d/m/Y H:i" }}</div>
+                  <div class="celda-secundaria">Sinc: {{ registro.sincronizado_en_servidor|date:"H:i:s" }}</div>
+                </td>
+                <td>
+                  <div class="celda-principal">{{ registro.instalacion.nombre }}</div>
+                  <div class="celda-secundaria"><span class="texto-mono">{{ registro.punto_control.codigo_interno }}</span> · {{ registro.punto_control.nombre }}</div>
+                </td>
+                <td>
+                  <div class="celda-principal">{{ registro.guardia.get_full_name|default:registro.guardia.username }}</div>
+                  <div class="celda-secundaria">@{{ registro.guardia.username }}</div>
+                </td>
+                <td>
+                  {% if registro.estado_validacion == "VALIDO" %}
+                    <span class="badge badge--ok"><span class="badge__punto"></span>Válido</span>
+                  {% elif registro.estado_validacion == "ATRASADO" %}
+                    <span class="badge badge--alerta"><span class="badge__punto"></span>Atrasado</span>
+                  {% else %}
+                    <span class="badge badge--critico"><span class="badge__punto"></span>{{ registro.get_estado_validacion_display|default:registro.estado_validacion }}</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if registro.capturado_sin_conexion %}
+                    <span class="badge badge--alerta"><span class="badge__punto"></span>Offline</span>
+                  {% else %}
+                    <span class="badge badge--ok"><span class="badge__punto"></span>En línea</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if registro.latitud is not None and registro.longitud is not None %}
+                    <a href="https://www.google.com/maps?q={{ registro.latitud }},{{ registro.longitud }}" target="_blank" rel="noopener noreferrer" class="enlace-gps">
+                      {{ registro.latitud }}, {{ registro.longitud }}
+                    </a>
+                    {% if registro.precision_gps_metros %}
+                    <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
+                    {% endif %}
+                  {% else %}
+                    <span class="celda-secundaria">Sin GPS</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div style="display: flex; align-items: center; gap: 0.6rem;">
+                    {% if registro.evidencia_fotografica %}
+                    <img
+                      src="{{ registro.evidencia_fotografica.url }}"
+                      alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
+                      class="miniatura-evidencia"
+                      data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
+                      data-evidencia-titulo="Evidencia — {{ registro.punto_control.nombre }}"
+                      data-evidencia-detalle="{{ registro.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
+                    >
+                    {% endif %}
+                    {% if registro.observacion %}
+                      <span class="celda-secundaria" style="max-width: 200px;">{{ registro.observacion }}</span>
+                    {% elif not registro.evidencia_fotografica %}
+                      <span class="celda-secundaria">—</span>
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+    {% endif %}
 
-          <td>
-            <div style="display: flex; align-items: center; gap: 0.6rem;">
-              {% if registro.evidencia_fotografica %}
-              <img
-                src="{{ registro.evidencia_fotografica.url }}"
-                alt="Evidencia del punto {{ registro.punto_control.codigo_interno }}"
-                class="miniatura-evidencia"
-                data-evidencia-url="{{ registro.evidencia_fotografica.url }}"
-                data-evidencia-titulo="Evidencia — {{ registro.punto_control.nombre }}"
-                data-evidencia-detalle="{{ registro.instalacion.nombre }} · {{ registro.registrado_en_dispositivo|date:'d/m/Y H:i' }}"
-              >
-              {% endif %}
-              {% if registro.observacion %}
-                <span class="celda-secundaria" style="max-width: 200px;">{{ registro.observacion }}</span>
-              {% elif not registro.evidencia_fotografica %}
-                <span class="celda-secundaria">—</span>
-              {% endif %}
-            </div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <div class="estado-vacio">
-    <div class="estado-vacio__icono" aria-hidden="true">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-      </svg>
+    {% if not ejecuciones_ronda and not registros_sin_ronda %}
+    <div class="estado-vacio">
+      <div class="estado-vacio__icono" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+        </svg>
+      </div>
+      <div class="estado-vacio__titulo">Sin rondas registradas para este filtro</div>
+      <p class="estado-vacio__texto">
+        Cuando los guardias inicien una ronda y escaneen puntos QR, cada recorrido aparecerá aquí agrupado con su duración y tiempos entre puntos.
+      </p>
     </div>
-    <div class="estado-vacio__titulo">Sin marcajes registrados para este filtro</div>
-    <p class="estado-vacio__texto">
-      Cuando los guardias escaneen puntos de control QR (en línea o al sincronizar tras estar offline), los registros aparecerán aquí automáticamente.
-    </p>
+    {% endif %}
   </div>
-  {% endif %}
 </div>
 
 <!-- Visor de Novedades con Fotografía -->
