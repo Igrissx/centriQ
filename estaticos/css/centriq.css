@@ -2769,11 +2769,13 @@ dialog.modal-centriq--ancho {
   letter-spacing: 0.01em;
 }
 
-.badge__icono {
-  width: 13px;
-  height: 13px;
+.badge__icono,
+.badge--sin-novedad svg {
+  width: 14px;
+  height: 14px;
   color: #10B981;
   flex-shrink: 0;
+  display: inline-block;
 }
 
 .orden-marcaje-btn--sn {
@@ -2942,17 +2944,19 @@ dialog.modal-centriq--ancho {
 .bloque-audio-novedad__cabecera {
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
+  gap: 6px;
   font-size: 0.75rem;
   font-weight: 700;
   color: #0F766E;
 }
 
-.bloque-audio-novedad__icono {
-  width: 14px;
-  height: 14px;
+.bloque-audio-novedad__icono,
+.bloque-audio-novedad svg {
+  width: 15px;
+  height: 15px;
   color: #0D9488;
   flex-shrink: 0;
+  display: inline-block;
 }
 
 .reproductor-audio-novedad {
