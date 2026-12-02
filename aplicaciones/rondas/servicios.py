@@ -1047,6 +1047,91 @@ def _parsear_fecha_opcional(valor: str | None) -> date | None:
         return None
 
 
+def eliminar_ejecucion_ronda_empresa(
+    empresa: Empresa,
+    *,
+    ronda_id: uuid.UUID,
+    actor: Usuario,
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> int:
+    """Elimina una EjecucionRonda y sus marcajes asociados aislados estrictamente por empresa."""
+    ronda = (
+        EjecucionRonda.objects.por_empresa(empresa)
+        .select_related("instalacion", "guardia")
+        .filter(id=ronda_id)
+        .first()
+    )
+    if ronda is None:
+        raise PermissionDenied("La ronda solicitada no existe o no pertenece a tu empresa.")
+
+    with transaction.atomic():
+        marcajes_qs = RegistroRonda.objects.por_empresa(empresa).filter(ejecucion_ronda=ronda)
+        cantidad_marcajes = marcajes_qs.count()
+        NovedadRonda.objects.por_empresa(empresa).filter(ejecucion_ronda=ronda).update(
+            ejecucion_ronda=None
+        )
+        marcajes_qs.delete()
+        detalle = {
+            "instalacion": ronda.instalacion.nombre,
+            "guardia": ronda.guardia.username,
+            "marcajes_eliminados": cantidad_marcajes,
+        }
+        ronda_id_str = str(ronda.id)
+        ronda.delete()
+        registrar_auditoria(
+            accion="RONDA_ELIMINADA",
+            entidad="EjecucionRonda",
+            entidad_id=ronda_id_str,
+            empresa=empresa,
+            usuario=actor,
+            resultado=AuditoriaAccion.Resultado.EXITOSO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle=detalle,
+        )
+    return cantidad_marcajes
+
+
+def eliminar_registro_ronda_empresa(
+    empresa: Empresa,
+    *,
+    registro_id: uuid.UUID,
+    actor: Usuario,
+    direccion_ip: str | None = None,
+    agente_usuario: str = "",
+) -> None:
+    """Elimina un marcaje individual aislado estrictamente por empresa."""
+    registro = (
+        RegistroRonda.objects.por_empresa(empresa)
+        .select_related("instalacion", "punto_control", "guardia")
+        .filter(id=registro_id)
+        .first()
+    )
+    if registro is None:
+        raise PermissionDenied("El marcaje solicitado no existe o no pertenece a tu empresa.")
+
+    with transaction.atomic():
+        detalle = {
+            "instalacion": registro.instalacion.nombre,
+            "punto": registro.punto_control.codigo_interno,
+            "guardia": registro.guardia.username,
+        }
+        reg_id_str = str(registro.id)
+        registro.delete()
+        registrar_auditoria(
+            accion="MARCAJE_ELIMINADO",
+            entidad="RegistroRonda",
+            entidad_id=reg_id_str,
+            empresa=empresa,
+            usuario=actor,
+            resultado=AuditoriaAccion.Resultado.EXITOSO,
+            direccion_ip=direccion_ip,
+            agente_usuario=agente_usuario,
+            detalle=detalle,
+        )
+
+
 def obtener_rondas_en_vivo(
     empresa: Empresa,
     *,

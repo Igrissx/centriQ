@@ -1,3 +1,4 @@
+{% load l10n %}
 <!-- Rondas Ejecutadas Agrupadas (con duración, progreso y detalle desplegable de puntos) -->
 <div class="panel-tarjeta">
   <div class="panel-tarjeta__cabecera">
@@ -47,6 +48,23 @@
             {% else %}
               <span class="badge badge--alerta"><span class="badge__punto"></span>Incompleta</span>
             {% endif %}
+            <button
+              type="button"
+              class="btn btn-sm btn-peligro-contorno"
+              onclick="event.stopPropagation();"
+              hx-post="/panel/rondas/{{ ronda.id }}/eliminar/"
+              hx-target="#contenedor-rondas-vivo"
+              hx-swap="innerHTML"
+              hx-include="#filtros-supervision"
+              hx-indicator="#indicador-rondas-vivo"
+              hx-confirm="¿Eliminar esta ronda de {{ ronda.instalacion.nombre }} y todos sus marcajes?"
+              data-confirmar-titulo="Eliminar ronda"
+              data-confirmar-texto="Se eliminará permanentemente esta ronda y los {{ ronda.puntos_marcados }} marcajes asociados."
+              data-confirmar-boton="Sí, eliminar"
+              data-confirmar-tipo="peligro"
+            >
+              Eliminar
+            </button>
           </div>
         </summary>
 
@@ -107,12 +125,12 @@
                   <td>
                     {% if registro.latitud is not None and registro.longitud is not None %}
                       <a
-                        href="https://www.google.com/maps?q={{ registro.latitud }},{{ registro.longitud }}"
+                        href="https://www.google.com/maps?q={{ registro.latitud|unlocalize }},{{ registro.longitud|unlocalize }}"
                         target="_blank"
                         rel="noopener noreferrer"
                         class="enlace-gps"
                       >
-                        {{ registro.latitud }}, {{ registro.longitud }}
+                        {{ registro.latitud|unlocalize }}, {{ registro.longitud|unlocalize }}
                       </a>
                       {% if registro.precision_gps_metros %}
                       <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
@@ -182,6 +200,7 @@
                 <th>Conectividad</th>
                 <th>Ubicación GPS</th>
                 <th>Evidencia / Obs.</th>
+                <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -217,8 +236,8 @@
                 </td>
                 <td>
                   {% if registro.latitud is not None and registro.longitud is not None %}
-                    <a href="https://www.google.com/maps?q={{ registro.latitud }},{{ registro.longitud }}" target="_blank" rel="noopener noreferrer" class="enlace-gps">
-                      {{ registro.latitud }}, {{ registro.longitud }}
+                    <a href="https://www.google.com/maps?q={{ registro.latitud|unlocalize }},{{ registro.longitud|unlocalize }}" target="_blank" rel="noopener noreferrer" class="enlace-gps">
+                      {{ registro.latitud|unlocalize }}, {{ registro.longitud|unlocalize }}
                     </a>
                     {% if registro.precision_gps_metros %}
                     <div class="celda-secundaria">±{{ registro.precision_gps_metros|floatformat:0 }} m</div>
@@ -245,6 +264,24 @@
                       <span class="celda-secundaria">—</span>
                     {% endif %}
                   </div>
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-peligro-contorno"
+                    hx-post="/panel/rondas/marcaje/{{ registro.id }}/eliminar/"
+                    hx-target="#contenedor-rondas-vivo"
+                    hx-swap="innerHTML"
+                    hx-include="#filtros-supervision"
+                    hx-indicator="#indicador-rondas-vivo"
+                    hx-confirm="¿Eliminar el marcaje {{ registro.punto_control.codigo_interno }}?"
+                    data-confirmar-titulo="Eliminar marcaje"
+                    data-confirmar-texto="Se eliminará este registro de marcaje de prueba."
+                    data-confirmar-boton="Sí, eliminar"
+                    data-confirmar-tipo="peligro"
+                  >
+                    Eliminar
+                  </button>
                 </td>
               </tr>
               {% endfor %}
@@ -317,7 +354,7 @@
           </span>
           {% if novedad.latitud is not None and novedad.longitud is not None %}
           <a
-            href="https://www.google.com/maps?q={{ novedad.latitud }},{{ novedad.longitud }}"
+            href="https://www.google.com/maps?q={{ novedad.latitud|unlocalize }},{{ novedad.longitud|unlocalize }}"
             target="_blank"
             rel="noopener noreferrer"
             class="enlace-gps"

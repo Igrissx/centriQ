@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import ipaddress
+import json
+import uuid
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseForbidden
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
@@ -24,6 +26,8 @@ from aplicaciones.rondas.permisos import EsPersonalMovilAutorizado, ROLES_MOVILE
 from aplicaciones.rondas.serializadores import PeticionSincronizarMovilSerializador
 from aplicaciones.rondas.servicios import (
     construir_precarga_movil,
+    eliminar_ejecucion_ronda_empresa,
+    eliminar_registro_ronda_empresa,
     obtener_datos_reporte_empresa,
     obtener_rondas_en_vivo,
     procesar_lote_rondas,
@@ -161,6 +165,66 @@ def rondas_en_vivo_parcial_vista(request: HttpRequest) -> HttpResponse:
         fecha=request.GET.get("fecha", "").strip(),
     )
     return render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+
+
+@login_required
+@require_POST
+def eliminar_ejecucion_ronda_vista(request: HttpRequest, ronda_id: uuid.UUID) -> HttpResponse:
+    """``POST /panel/rondas/<uuid:ronda_id>/eliminar/`` — Elimina una ronda y refresca el panel."""
+    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+    try:
+        eliminar_ejecucion_ronda_empresa(
+            empresa,
+            ronda_id=ronda_id,
+            actor=request.user,  # type: ignore[arg-type]
+            direccion_ip=_extraer_ip_cliente(request),
+            agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+        )
+    except PermissionDenied as exc:
+        return HttpResponseForbidden(str(exc))
+
+    datos_vivo = obtener_rondas_en_vivo(
+        empresa,
+        instalacion_id=request.POST.get("instalacion", "").strip(),
+        guardia_id=request.POST.get("guardia", "").strip(),
+        fecha=request.POST.get("fecha", "").strip(),
+    )
+    respuesta = render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+    respuesta["HX-Trigger"] = json.dumps(
+        {"centriq:toast": {"icono": "success", "titulo": "Ronda eliminada"}},
+        ensure_ascii=False,
+    )
+    return respuesta
+
+
+@login_required
+@require_POST
+def eliminar_registro_ronda_vista(request: HttpRequest, registro_id: uuid.UUID) -> HttpResponse:
+    """``POST /panel/rondas/marcaje/<uuid:registro_id>/eliminar/`` — Elimina un marcaje suelto."""
+    empresa = _exigir_empresa_y_rol(request, ROLES_SUPERVISION)
+    try:
+        eliminar_registro_ronda_empresa(
+            empresa,
+            registro_id=registro_id,
+            actor=request.user,  # type: ignore[arg-type]
+            direccion_ip=_extraer_ip_cliente(request),
+            agente_usuario=request.META.get("HTTP_USER_AGENT", ""),
+        )
+    except PermissionDenied as exc:
+        return HttpResponseForbidden(str(exc))
+
+    datos_vivo = obtener_rondas_en_vivo(
+        empresa,
+        instalacion_id=request.POST.get("instalacion", "").strip(),
+        guardia_id=request.POST.get("guardia", "").strip(),
+        fecha=request.POST.get("fecha", "").strip(),
+    )
+    respuesta = render(request, "panel/parciales/tabla_rondas_vivo.html", datos_vivo)
+    respuesta["HX-Trigger"] = json.dumps(
+        {"centriq:toast": {"icono": "success", "titulo": "Marcaje eliminado"}},
+        ensure_ascii=False,
+    )
+    return respuesta
 
 
 @login_required

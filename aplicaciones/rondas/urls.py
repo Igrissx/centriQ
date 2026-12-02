@@ -7,6 +7,8 @@ from aplicaciones.cuentas.vistas import iniciar_sesion_pwa_vista
 from aplicaciones.rondas.vistas import (
     PrecargaMovilVista,
     SincronizarMovilVista,
+    eliminar_ejecucion_ronda_vista,
+    eliminar_registro_ronda_vista,
     panel_supervision_vista,
     pwa_manifest_vista,
     pwa_ronda_vista,
@@ -28,6 +30,12 @@ urlpatterns_panel = [
     path("", panel_supervision_vista, name="supervision"),
     path("supervision/", panel_supervision_vista, name="supervision_alias"),
     path("rondas/vivo/", rondas_en_vivo_parcial_vista, name="rondas_vivo"),
+    path("rondas/<uuid:ronda_id>/eliminar/", eliminar_ejecucion_ronda_vista, name="eliminar_ronda"),
+    path(
+        "rondas/marcaje/<uuid:registro_id>/eliminar/",
+        eliminar_registro_ronda_vista,
+        name="eliminar_marcaje",
+    ),
     path("reporte/", reporte_empresa_vista, name="reporte_empresa"),
 ]
 
