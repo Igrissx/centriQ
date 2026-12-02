@@ -2730,6 +2730,21 @@ dialog.modal-centriq--ancho {
   margin-top: 0.25rem;
 }
 
+/* Filas de puntos omitidos dentro de la tabla de detalle de ronda */
+.fila-punto-omitido {
+  background-color: #FEF2F2;
+}
+
+.fila-punto-omitido:hover {
+  background-color: #FEE2E2;
+}
+
+.orden-marcaje-badge--omitido {
+  background-color: #FEE2E2;
+  color: #B91C1C;
+  border-color: #FCA5A5;
+}
+
 @media (max-width: 820px) {
   .form-vincular-dispositivo {
     grid-template-columns: 1fr;

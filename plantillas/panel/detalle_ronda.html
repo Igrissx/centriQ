@@ -158,14 +158,19 @@
 </section>
 {% endif %}
 
-<!-- Listado Cronológico de Puntos Escaneados -->
-<section class="panel-tarjeta" aria-label="Listado cronológico de marcajes">
+<!-- Listado Cronológico de Puntos Escaneados y Omitidos -->
+<section class="panel-tarjeta" aria-label="Listado cronológico de marcajes y puntos omitidos">
   <div class="panel-tarjeta__cabecera">
     <h2 class="panel-tarjeta__titulo">Puntos escaneados en orden cronológico</h2>
-    <span class="badge badge--neutro">{{ marcajes|length }} marcaje(s)</span>
+    <div class="detalle-ronda__badges">
+      <span class="badge badge--neutro">{{ marcajes|length }} marcaje(s)</span>
+      {% if puntos_faltantes %}
+      <span class="badge badge--critico"><span class="badge__punto"></span>{{ puntos_faltantes|length }} omitido(s)</span>
+      {% endif %}
+    </div>
   </div>
 
-  {% if marcajes %}
+  {% if marcajes or puntos_faltantes %}
   <div class="tabla-contenedor">
     <table class="tabla-centriq">
       <thead>
@@ -313,6 +318,34 @@
           </td>
         </tr>
         {% endfor %}
+        {% for punto in puntos_faltantes %}
+        <tr class="fila-punto-omitido">
+          <td>
+            <span class="orden-marcaje-badge orden-marcaje-badge--omitido" title="Punto omitido en esta ronda">—</span>
+          </td>
+          <td>
+            <div class="celda-principal">
+              <span class="texto-mono">{{ punto.codigo_interno }}</span>
+              · {{ punto.nombre }}
+            </div>
+            {% if punto.ubicacion_detalle %}
+            <div class="celda-secundaria">{{ punto.ubicacion_detalle }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="celda-secundaria">No escaneado</div>
+          </td>
+          <td>
+            <span class="badge badge--critico"><span class="badge__punto"></span>Omitido</span>
+          </td>
+          <td>
+            <span class="celda-secundaria">Sin registro</span>
+          </td>
+          <td>
+            <span class="celda-secundaria">Punto omitido en esta ronda</span>
+          </td>
+        </tr>
+        {% endfor %}
       </tbody>
     </table>
   </div>
@@ -327,25 +360,6 @@
   </div>
   {% endif %}
 </section>
-
-<!-- Puntos Faltantes de la Instalación -->
-{% if puntos_faltantes %}
-<section class="panel-tarjeta" aria-label="Puntos no escaneados">
-  <div class="panel-tarjeta__cabecera">
-    <h2 class="panel-tarjeta__titulo">Puntos activos no escaneados en esta ronda</h2>
-    <span class="badge badge--alerta">{{ puntos_faltantes|length }} pendiente(s)</span>
-  </div>
-  <div class="panel-tarjeta__cuerpo">
-    <div class="lista-limites">
-      {% for punto in puntos_faltantes %}
-      <span class="pildora-limite">
-        <strong class="texto-mono">{{ punto.codigo_interno }}</strong> · {{ punto.nombre }}
-      </span>
-      {% endfor %}
-    </div>
-  </div>
-</section>
-{% endif %}
 
 <!-- Galería de Novedades de la Ronda -->
 <section class="panel-tarjeta" aria-label="Novedades de la ronda">
