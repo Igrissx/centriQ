@@ -81,20 +81,17 @@ function actualizarCronometroUi() {
   const relojTotal = el("cronometro-total");
   const relojTramo = el("cronometro-tramo");
   const badgeProgreso = el("progreso-ronda-badge");
-  const bloqueProgreso = el("bloque-progreso-ronda");
+  const vistaInicio = el("vista-inicio-ronda");
+  const vistaEnCurso = el("vista-ronda-en-curso");
+  const tituloInstActiva = el("titulo-instalacion-ronda-activa");
   const textoProgreso = el("texto-progreso-ronda");
   const barraRelleno = el("barra-progreso-ronda-relleno");
-  const btnIniciar = el("btn-iniciar-ronda");
-  const btnEscanear = el("btn-ir-escanear");
-  const btnFinalizar = el("btn-finalizar-ronda");
 
   const ronda = estadoApp.rondaActiva;
   if (!ronda) {
     if (banner) banner.hidden = true;
-    if (bloqueProgreso) bloqueProgreso.hidden = true;
-    if (btnIniciar) btnIniciar.hidden = false;
-    if (btnEscanear) btnEscanear.hidden = true;
-    if (btnFinalizar) btnFinalizar.hidden = true;
+    if (vistaInicio) vistaInicio.hidden = false;
+    if (vistaEnCurso) vistaEnCurso.hidden = true;
     if (intervaloCronometro) {
       clearInterval(intervaloCronometro);
       intervaloCronometro = null;
@@ -114,15 +111,14 @@ function actualizarCronometroUi() {
   const porcentaje = esperados > 0 ? Math.min(100, Math.round((marcados / esperados) * 100)) : 0;
 
   if (banner) banner.hidden = false;
+  if (vistaInicio) vistaInicio.hidden = true;
+  if (vistaEnCurso) vistaEnCurso.hidden = false;
+  if (tituloInstActiva) tituloInstActiva.textContent = ronda.instalacion_nombre || "Ronda en curso";
   if (relojTotal) relojTotal.textContent = formatearCronometro(segTotal);
   if (relojTramo) relojTramo.textContent = `Desde último punto: ${formatearTramoCorto(segTramo)}`;
   if (badgeProgreso) badgeProgreso.textContent = `${marcados} / ${esperados} pts`;
-  if (bloqueProgreso) bloqueProgreso.hidden = false;
   if (textoProgreso) textoProgreso.textContent = `${marcados} / ${esperados} puntos (${porcentaje}%)`;
   if (barraRelleno) barraRelleno.style.width = `${porcentaje}%`;
-  if (btnIniciar) btnIniciar.hidden = true;
-  if (btnEscanear) btnEscanear.hidden = false;
-  if (btnFinalizar) btnFinalizar.hidden = false;
 
   if (!intervaloCronometro) {
     intervaloCronometro = setInterval(actualizarCronometroUi, 1000);

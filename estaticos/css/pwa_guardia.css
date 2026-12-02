@@ -766,6 +766,10 @@ body {
 /* ============================================================================
    Cronómetro de Ronda Activa y Barra de Progreso — PWA Nocturna
    ============================================================================ */
+[hidden] {
+  display: none !important;
+}
+
 .banner-ronda-activa {
   display: flex;
   align-items: center;

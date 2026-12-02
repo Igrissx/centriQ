@@ -8,7 +8,7 @@
  *   para preservar el aislamiento multi-empresa (datos de dominio viven en IndexedDB).
  */
 
-const VERSION_CACHE = "centriq-pwa-shell-v6";
+const VERSION_CACHE = "centriq-pwa-shell-v7";
 
 const RECURSOS_SHELL = [
   "/pwa/",

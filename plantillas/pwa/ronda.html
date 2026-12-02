@@ -89,41 +89,31 @@
       </div>
     </section>
 
-    <!-- VISTA 1: TURNO ACTIVO Y PUNTOS DE CONTROL -->
-    <section data-panel="ronda" aria-label="Turno y puntos de control">
-      <div class="tarjeta">
+    <!-- VISTA 1: INICIO DE RONDA O RONDA EN CURSO -->
+    <section data-panel="ronda" aria-label="Ronda y puntos de control">
+      <!-- Subvista A: Inicio (solo selección de instalación/turno + Iniciar ronda) -->
+      <div id="vista-inicio-ronda" class="tarjeta">
         <div class="fila-espaciada">
-          <h2 class="tarjeta__titulo" style="margin-bottom: 0;">Ronda e Instalación</h2>
+          <h2 class="tarjeta__titulo" style="margin-bottom: 0;">Iniciar nueva ronda</h2>
           <button
             type="button"
             id="btn-actualizar-precarga"
             class="btn btn--secundario btn--chico"
           >
-            Actualizar precarga
+            Actualizar
           </button>
         </div>
 
         <div class="campo" style="margin-top: 12px;">
-          <label for="selector-turno" class="campo__etiqueta">Seleccionar turno asignado</label>
+          <label for="selector-turno" class="campo__etiqueta">Seleccionar instalación o turno</label>
           <select id="selector-turno" class="campo__select">
-            <option value="">Cargando turnos precargados...</option>
+            <option value="">Cargando instalaciones precargadas...</option>
           </select>
         </div>
 
         <div id="info-instalacion"></div>
 
-        <!-- Barra de progreso de la ronda en curso -->
-        <div id="bloque-progreso-ronda" class="bloque-progreso-ronda" hidden>
-          <div class="fila-espaciada">
-            <span class="texto-micro">Progreso de puntos marcados</span>
-            <strong id="texto-progreso-ronda" class="texto-micro">0 / 0</strong>
-          </div>
-          <div class="barra-progreso-ronda" aria-hidden="true">
-            <div id="barra-progreso-ronda-relleno" class="barra-progreso-ronda__relleno" style="width: 0%;"></div>
-          </div>
-        </div>
-
-        <div class="acciones-ronda-principal" style="margin-top: 14px;">
+        <div class="acciones-ronda-principal" style="margin-top: 16px;">
           <button
             type="button"
             id="btn-iniciar-ronda"
@@ -131,29 +121,54 @@
           >
             ▶ Iniciar ronda
           </button>
-          <button
-            type="button"
-            id="btn-ir-escanear"
-            class="btn btn--primario btn--ancho"
-            hidden
-          >
-            Escanear Punto QR
-          </button>
-          <button
-            type="button"
-            id="btn-finalizar-ronda"
-            class="btn btn--peligro btn--ancho"
-            hidden
-          >
-            ■ Finalizar ronda
-          </button>
         </div>
       </div>
 
-      <div class="tarjeta">
-        <h2 class="tarjeta__titulo">Puntos de Control de la Ronda</h2>
-        <div id="lista-puntos-control" class="lista-tarjetas">
-          <p class="estado-vacio">Cargando puntos de control...</p>
+      <!-- Subvista B: Ronda en curso (solo visible al iniciar ronda) -->
+      <div id="vista-ronda-en-curso" hidden>
+        <div class="tarjeta">
+          <div class="fila-espaciada">
+            <div>
+              <span class="texto-micro">Instalación en recorrido</span>
+              <h2 id="titulo-instalacion-ronda-activa" class="tarjeta__titulo" style="margin-bottom: 0;">Ronda en curso</h2>
+            </div>
+            <span id="etiqueta-estado-ronda-activa" class="etiqueta etiqueta--exito">Activa</span>
+          </div>
+
+          <!-- Barra de progreso de la ronda en curso -->
+          <div id="bloque-progreso-ronda" class="bloque-progreso-ronda">
+            <div class="fila-espaciada">
+              <span class="texto-micro">Progreso de puntos marcados</span>
+              <strong id="texto-progreso-ronda" class="texto-micro">0 / 0</strong>
+            </div>
+            <div class="barra-progreso-ronda" aria-hidden="true">
+              <div id="barra-progreso-ronda-relleno" class="barra-progreso-ronda__relleno" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <div class="acciones-ronda-principal" style="margin-top: 14px;">
+            <button
+              type="button"
+              id="btn-ir-escanear"
+              class="btn btn--primario btn--ancho"
+            >
+              Escanear Punto QR
+            </button>
+            <button
+              type="button"
+              id="btn-finalizar-ronda"
+              class="btn btn--peligro btn--ancho"
+            >
+              ■ Finalizar ronda
+            </button>
+          </div>
+        </div>
+
+        <div class="tarjeta">
+          <h2 class="tarjeta__titulo">Puntos de Control de la Ronda</h2>
+          <div id="lista-puntos-control" class="lista-tarjetas">
+            <p class="estado-vacio">Cargando puntos de control...</p>
+          </div>
         </div>
       </div>
     </section>
